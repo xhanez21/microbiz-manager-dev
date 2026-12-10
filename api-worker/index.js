@@ -193,8 +193,14 @@ async function handle(request, env, ctx, url, origin) {
     if (current) {
       const oldPin = String(data.old_pin || "");
       if (!/^\d{6,12}$/.test(oldPin)) throw new Error("Enter your current owner PIN to change it.");
+      if (current.locked_until && new Date(current.locked_until + "Z").getTime() > Date.now()) throw new Error("Owner PIN is temporarily locked. Try again later.");
       const oldHash = await hashOwnerPin(oldPin, fromHex(current.pin_salt));
-      if (!constantTimeEqual(oldHash, fromHex(current.pin_hash))) throw new Error("Current owner PIN is incorrect.");
+      if (!constantTimeEqual(oldHash, fromHex(current.pin_hash))) {
+        const attempts = Number(current.failed_attempts || 0) + 1;
+        await env.DB.prepare("UPDATE business_owner_pins SET failed_attempts = ?, locked_until = CASE WHEN ? >= 5 THEN datetime('now', '+15 minutes') ELSE NULL END WHERE business_id = ?")
+          .bind(attempts, attempts, businessId).run();
+        throw new Error(attempts >= 5 ? "Too many incorrect PIN attempts. Try again in 15 minutes." : "Current owner PIN is incorrect.");
+      }
     }
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const hash = await hashOwnerPin(pin, salt);
@@ -279,6 +285,8 @@ async function handle(request, env, ctx, url, origin) {
     if (!product) throw new Error("Product not found");
     const delta = Number(data.quantity_change);
     if (!Number.isFinite(delta) || delta === 0) throw new Error("Quantity change must be a non-zero number");
+    const product = await env.DB.prepare("SELECT id FROM products WHERE id = ? AND business_id = ?").bind(productId, businessId).first();
+    if (!product) throw new Error("Product not found.");
     const stock = await env.DB.prepare("SELECT quantity FROM branch_stock WHERE branch_id = ? AND product_id = ?")
       .bind(branchId, productId).first();
     const before = Number(stock?.quantity || 0);
@@ -316,7 +324,7 @@ async function handle(request, env, ctx, url, origin) {
     await env.DB.batch([
       env.DB.prepare("UPDATE branch_stock SET quantity = 0 WHERE branch_id = ? AND product_id = ? AND quantity = ?")
         .bind(branchId, productId, before),
-      env.DB.prepare("INSERT INTO inventory_movements (id, business_id, branch_id, product_id, movement_type, quantity_change, quantity_before, quantity_after, notes) VALUES (?, ?, ?, ?, 'stock_clear', ?, ?, 0, ?)")
+      env.DB.prepare("INSERT INTO inventory_movements (id, business_id, branch_id, product_id, movement_type, quantity_change, quantity_before, quantity_after, notes) SELECT ?, ?, ?, ?, 'stock_clear', ?, ?, 0, ? WHERE changes() = 1")
         .bind(movementId, businessId, branchId, productId, -before, before, "Inventory cleared by owner")
     ]);
     return json({ cleared: true, quantity_before: before, quantity_after: 0 }, 200, origin);
