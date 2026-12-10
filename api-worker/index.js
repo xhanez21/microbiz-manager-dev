@@ -410,15 +410,48 @@ async function handle(request, env, ctx, url, origin) {
     };
     const issuePattern = /\b(error|bug|crash|crashing|not working|doesn't work|does not work|can't|cannot|unable to|failed|failure|keeps loading|stuck|blank screen|won't save|cannot save)\b/i;
     const escalationSuggested = issuePattern.test(question);
-    const systemPrompt = "You are MicroBiz Manager AI Support. Help the signed-in business owner understand the app and investigate their business using only the supplied verified context. You cover every workspace module: Dashboard shows business performance and quick actions; Products manages product names, SKUs, selling prices, and costs; Inventory shows on-hand quantities by branch and supports stock adjustments; Sales records transactions and deducts inventory; Expenses tracks spending by category; Reports summarizes sales, expenses, estimated profit, and low-stock items; Branches lists business locations; Support connects the customer to the human support team. Give clear step-by-step navigation guidance when asked how to use a module. Answer calculations using exact supplied numbers; show the basis and scope. Never invent records, totals, causes, or features. If the context does not contain enough information, say exactly what is missing and ask one useful follow-up. The data is read-only: never claim to have changed anything. For app errors, failed actions, crashes, or suspected bugs, give at most a brief safe troubleshooting suggestion and clearly recommend contacting Human Support. Do not expose internal IDs, tokens, or private customer details. Use clear professional English.";
-    const userPrompt = "Customer question: " + question + "\n\nVerified business context (JSON):\n" + JSON.stringify(context);
-    const aiResult = await env.AI.run("@cf/google/gemma-4-26b-a4b-it", {
-      messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }],
-      max_tokens: 550,
-      temperature: 0.2
-    });
-    const reply = typeof aiResult?.response === "string" ? aiResult.response.trim() : "";
-    if (!reply) throw new Error("AI Support could not prepare an answer. Please try again or contact Human Support.");
+
+    // Permanent product knowledge: this describes the app, not the owner's private business data.
+    const knowledgeBase = [
+      "PRODUCT OVERVIEW: MicroBiz Manager is a small-business management workspace for managing products, branch inventory, sales, expenses, and business performance.",
+      "DASHBOARD: Shows today's completed sales, today's recorded expenses, estimated profit (sales less expenses), product count, low-stock count, recent sales, and quick actions. Dashboard figures are based on saved records and the selected business/branch scope.",
+      "PRODUCTS: Stores product name, SKU, selling price, and cost. Product records belong to a business. Adding or editing a product does not itself create stock.",
+      "INVENTORY: Shows each product's on-hand quantity at the selected active branch. Stock adjustments record a movement and update branch stock. A sale also deducts sold quantities from branch stock. The current AI investigation is read-only and cannot adjust stock.",
+      "SALES: A sale requires at least one product item, a valid active branch, sufficient available stock, and a valid quantity. Sale totals are subtotal minus discount plus tax. Recording a sale creates sale items and inventory movements and deducts stock. Sales summaries count records marked completed.",
+      "EXPENSES: Records business spending with category, description, amount, payment method, date, optional branch, and notes. Expense totals are sums of recorded amounts; they are not automatically proof of profit or cash balance.",
+      "REPORTS: Use available saved sales, expenses, and inventory information to summarize performance. Estimated profit in the dashboard is a simple sales-minus-expenses estimate, not a full accounting statement, and does not automatically include cost of goods, taxes, liabilities, or every accounting adjustment.",
+      "BRANCHES: A business can have multiple locations. Inventory is branch-specific. When a branch is selected, branch-scoped figures should be described as that branch only; when no branch is selected, the supplied context covers all active branches.",
+      "HUMAN SUPPORT: The Support module creates a conversation with the MicroBiz Support team. AI Support should answer ordinary product and usage questions first. Recommend Human Support for genuine bugs, failed actions, security/account issues, or questions the supplied information cannot resolve.",
+      "LIMITATIONS: Do not claim features not described in this knowledge base or verified business context. Do not invent data, causes, records, permissions, or completed actions. AI Support is read-only. If historical detail is not included in the supplied context, say so and ask a focused follow-up."
+    ].join("\\n");
+    const systemPrompt = "You are MicroBiz Manager AI Support, the first line of help for the MicroBiz Manager application. Use the product knowledge base and verified business context supplied with each request. Answer ordinary how-to and business questions directly; do not push users to Human Support by default. Escalate only when the user reports an actual error, bug, crash, failed action, security/account issue, or when available information cannot resolve the request. Explain calculations with their numbers, period, and branch/business scope. Never invent records, totals, causes, or features. If data is missing, state what is missing. You are strictly read-only: never claim to create, edit, delete, adjust, or fix anything. Never expose internal IDs, tokens, or private customer details. Use concise, clear professional English.";
+    const history = Array.isArray(data.history) ? data.history
+      .filter(item => item && (item.role === "user" || item.role === "assistant") && typeof item.content === "string")
+      .slice(-10)
+      .map(item => ({ role: item.role, content: item.content.slice(0, 1500) })) : [];
+    const userPrompt = "Current customer question: " + question + "\\n\\nVerified business context (JSON):\\n" + JSON.stringify(context);
+    let aiResult;
+    try {
+      aiResult = await env.AI.run("@cf/google/gemma-4-26b-a4b-it", {
+        messages: [
+          { role: "system", content: systemPrompt + "\\n\\nMICROBIZ MANAGER KNOWLEDGE BASE:\\n" + knowledgeBase },
+          ...history,
+          { role: "user", content: userPrompt }
+        ],
+        max_tokens: 550,
+        temperature: 0.2,
+        chat_template_kwargs: { enable_thinking: false }
+      });
+    } catch (error) {
+      console.error("AI Support inference failed:", error instanceof Error ? error.message : String(error));
+      return json({ error: "AI Support is temporarily unable to generate a response. Please try again shortly.", escalationSuggested: false, diagnostic: "inference_failed" }, 503, origin);
+    }
+    const reply = typeof aiResult?.response === "string" ? aiResult.response.trim()
+      : typeof aiResult?.result?.response === "string" ? aiResult.result.response.trim() : "";
+    if (!reply) {
+      console.error("AI Support returned an empty response. Result keys:", Object.keys(aiResult || {}).join(","));
+      return json({ error: "AI Support received an empty response. Please try again shortly.", escalationSuggested: false, diagnostic: "empty_model_response" }, 502, origin);
+    }
     const needsHumanReview = escalationSuggested || /contact human support|support team should investigate|technical issue|application error|suspected bug/i.test(reply);
     return json({ reply, escalationSuggested: needsHumanReview, contextScope: context.scope }, 200, origin);
   }
