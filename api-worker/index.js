@@ -446,10 +446,24 @@ async function handle(request, env, ctx, url, origin) {
       console.error("AI Support inference failed:", error instanceof Error ? error.message : String(error));
       return json({ error: "AI Support is temporarily unable to generate a response. Please try again shortly.", escalationSuggested: false, diagnostic: "inference_failed" }, 503, origin);
     }
-    const reply = typeof aiResult?.response === "string" ? aiResult.response.trim()
-      : typeof aiResult?.result?.response === "string" ? aiResult.result.response.trim() : "";
+    const responseCandidates = [
+      aiResult?.response,
+      aiResult?.result?.response,
+      aiResult?.choices?.[0]?.message?.content,
+      aiResult?.result?.choices?.[0]?.message?.content,
+      aiResult?.output_text
+    ];
+    const replyValue = responseCandidates.find(value =>
+      (typeof value === "string" && value.trim()) ||
+      (Array.isArray(value) && value.some(part => typeof part?.text === "string" && part.text.trim()))
+    );
+    const reply = typeof replyValue === "string"
+      ? replyValue.trim()
+      : Array.isArray(replyValue)
+        ? replyValue.map(part => typeof part?.text === "string" ? part.text : "").join("").trim()
+        : "";
     if (!reply) {
-      console.error("AI Support returned an empty response. Result keys:", Object.keys(aiResult || {}).join(","));
+      console.error("AI Support returned no readable text. Result keys:", Object.keys(aiResult || {}).join(","), "choices:", Array.isArray(aiResult?.choices) ? aiResult.choices.length : 0);
       return json({ error: "AI Support received an empty response. Please try again shortly.", escalationSuggested: false, diagnostic: "empty_model_response" }, 502, origin);
     }
     const needsHumanReview = escalationSuggested || /contact human support|support team should investigate|technical issue|application error|suspected bug/i.test(reply);
