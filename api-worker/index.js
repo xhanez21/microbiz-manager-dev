@@ -354,6 +354,97 @@ async function handle(request, env, ctx, url, origin) {
   }
 
 
+  // Business Intelligence: deterministic, read-only sales velocity and stock-risk signals.
+  if (path === "/api/intelligence" && method === "GET") {
+    const businessId = url.searchParams.get("business_id") || "";
+    const branchId = url.searchParams.get("branch_id") || "";
+    await requireBusiness(env, ctx.ownerId, businessId);
+    if (branchId) await requireBranch(env, businessId, branchId);
+
+    const branchFilter = branchId ? " AND b.id = ?" : "";
+    const query = `
+      SELECT
+        p.id AS product_id,
+        p.name AS product_name,
+        b.id AS branch_id,
+        b.name AS branch_name,
+        COALESCE(bs.quantity, 0) AS current_stock,
+        COALESCE(SUM(CASE WHEN s.created_at >= datetime('now','-7 days') THEN si.quantity ELSE 0 END), 0) AS sold_last_7,
+        COALESCE(SUM(CASE WHEN s.created_at >= datetime('now','-14 days') AND s.created_at < datetime('now','-7 days') THEN si.quantity ELSE 0 END), 0) AS sold_previous_7
+      FROM products p
+      JOIN branches b ON b.business_id = p.business_id AND b.is_active = 1
+      LEFT JOIN branch_stock bs ON bs.product_id = p.id AND bs.branch_id = b.id
+      LEFT JOIN sale_items si ON si.product_id = p.id
+      LEFT JOIN sales s ON s.id = si.sale_id
+        AND s.business_id = p.business_id
+        AND s.branch_id = b.id
+        AND s.status = 'completed'
+        AND s.created_at >= datetime('now','-14 days')
+      WHERE p.business_id = ?${branchFilter}
+      GROUP BY p.id, b.id
+      ORDER BY p.name, b.name
+    `;
+    const rows = await env.DB.prepare(query).bind(...(branchId ? [businessId, branchId] : [businessId])).all();
+    const insights = [];
+
+    for (const row of rows.results || []) {
+      const stock = Number(row.current_stock || 0);
+      const last7 = Number(row.sold_last_7 || 0);
+      const previous7 = Number(row.sold_previous_7 || 0);
+      const dailyRate = last7 / 7;
+      const previousDailyRate = previous7 / 7;
+      const daysCover = dailyRate > 0 ? stock / dailyRate : null;
+      const salesSpike = previous7 > 0 && last7 >= 3 && dailyRate >= previousDailyRate * 1.5;
+
+      let type = "";
+      let severity = "";
+      let title = "";
+      let reason = "";
+      if (dailyRate > 0 && daysCover <= 3) {
+        type = "stockout_risk";
+        severity = daysCover <= 2 ? "urgent" : "warning";
+        title = "Possible stockout";
+        reason = `Current stock may last about ${daysCover.toFixed(1)} days at the recent sales rate.`;
+      } else if (salesSpike) {
+        type = "sales_spike";
+        severity = "warning";
+        title = "Sales are accelerating";
+        reason = `Sold ${last7} units in the last 7 days, compared with ${previous7} in the previous 7 days.`;
+      } else if (stock <= 5 && dailyRate > 0) {
+        type = "low_stock";
+        severity = "warning";
+        title = "Low stock with active demand";
+        reason = `Only ${stock} units remain, with an average of ${dailyRate.toFixed(1)} units sold per day.`;
+      }
+
+      if (type) insights.push({
+        type, severity, title,
+        product_id: row.product_id,
+        product_name: row.product_name,
+        branch_id: row.branch_id,
+        branch_name: row.branch_name,
+        current_stock: stock,
+        sold_last_7: last7,
+        sold_previous_7: previous7,
+        daily_rate: Number(dailyRate.toFixed(2)),
+        days_cover: daysCover === null ? null : Number(daysCover.toFixed(1)),
+        reason
+      });
+    }
+
+    const priority = { urgent: 0, warning: 1 };
+    insights.sort((a, b) => priority[a.severity] - priority[b.severity] || (a.days_cover ?? 999) - (b.days_cover ?? 999));
+    return json({
+      insights,
+      counts: {
+        urgent: insights.filter(item => item.severity === "urgent").length,
+        sales_spikes: insights.filter(item => item.type === "sales_spike").length,
+        stock_risks: insights.filter(item => item.type === "stockout_risk" || item.type === "low_stock").length
+      },
+      period_days: 7
+    }, 200, origin);
+  }
+
   // AI Support: authenticated, read-only investigation of the current owner's business data.
   if (path === "/api/ai-support/chat" && method === "POST") {
     const data = await body(request);
