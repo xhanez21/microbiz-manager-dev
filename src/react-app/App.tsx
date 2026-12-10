@@ -184,10 +184,13 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
     await run(async () => { await api("/api/inventory/clear", { method: "POST", body: JSON.stringify({ business_id: businessId, branch_id: branchId, product_id: item.product_id }) }); await refresh(); }, "Inventory cleared and recorded.");
   }
   async function configureOwnerPin() {
-    const pin = window.prompt("Create a 6–12 digit owner PIN. Keep it private.");
+    const oldPin = ownerPinConfigured ? window.prompt("Enter your current owner PIN.") : null;
+    if (ownerPinConfigured && oldPin === null) return;
+    const pin = window.prompt("Create a new 6–12 digit owner PIN. Keep it private.");
     if (pin === null) return;
-    await run(async () => { await api("/api/security/owner-pin", { method: "PUT", body: JSON.stringify({ business_id: businessId, pin }) }); setOwnerPinConfigured(true); }, "Owner PIN saved securely.");
+    await run(async () => { await api("/api/security/owner-pin", { method: "PUT", body: JSON.stringify({ business_id: businessId, pin, ...(ownerPinConfigured ? { old_pin: oldPin } : {}) }) }); setOwnerPinConfigured(true); }, "Owner PIN saved securely.");
   }
+
   async function voidSale(sale: Sale) {
     if (sale.status !== "completed") return;
     if (!ownerPinConfigured) { setError("Set an owner PIN before voiding a sale."); return; }
