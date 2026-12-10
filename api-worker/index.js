@@ -263,7 +263,7 @@ async function handle(request, env, ctx, url, origin) {
              COALESCE(bs.quantity, 0) AS quantity
       FROM products p LEFT JOIN branch_stock bs
         ON bs.product_id = p.id AND bs.branch_id = ?
-      WHERE p.business_id = ? ORDER BY p.name
+      WHERE p.business_id = ? AND NOT EXISTS (SELECT 1 FROM archived_products ap WHERE ap.product_id = p.id) ORDER BY p.name
     `).bind(branchId, businessId).all();
     return json({ inventory: result.results }, 200, origin);
   }
@@ -491,9 +491,9 @@ async function handle(request, env, ctx, url, origin) {
     const branchId = url.searchParams.get("branch_id") || "";
     if (branchId) await requireBranch(env, businessId, branchId);
     const salesSql = `SELECT COALESCE(SUM(total),0) AS total, COUNT(*) AS count FROM sales WHERE business_id = ? AND status = 'completed' AND date(created_at) = date('now','localtime')${branchId ? " AND branch_id = ?" : ""}`;
-    const expenseSql = `SELECT COALESCE(SUM(amount),0) AS total FROM expenses WHERE business_id = ? AND date(expense_date) = date('now','localtime')${branchId ? " AND branch_id = ?" : ""}`;
-    const productSql = "SELECT COUNT(*) AS total FROM products WHERE business_id = ?";
-    const stockSql = `SELECT COUNT(*) AS total FROM products p LEFT JOIN branch_stock bs ON bs.product_id = p.id ${branchId ? "AND bs.branch_id = ?" : ""} WHERE p.business_id = ? AND COALESCE(bs.quantity, 0) <= 5`;
+    const expenseSql = `SELECT COALESCE(SUM(e.amount),0) AS total FROM expenses e WHERE e.business_id = ? AND date(e.expense_date) = date('now','localtime') AND NOT EXISTS (SELECT 1 FROM expense_voids ev WHERE ev.expense_id = e.id)${branchId ? " AND e.branch_id = ?" : ""}`;
+    const productSql = "SELECT COUNT(*) AS total FROM products p WHERE business_id = ? AND NOT EXISTS (SELECT 1 FROM archived_products ap WHERE ap.product_id = p.id)";
+    const stockSql = `SELECT COUNT(*) AS total FROM products p LEFT JOIN branch_stock bs ON bs.product_id = p.id ${branchId ? "AND bs.branch_id = ?" : ""} WHERE p.business_id = ? AND COALESCE(bs.quantity, 0) <= 5 AND NOT EXISTS (SELECT 1 FROM archived_products ap WHERE ap.product_id = p.id)`;
     const bindBusinessThenBranch = (sql) => branchId
       ? env.DB.prepare(sql).bind(businessId, branchId)
       : env.DB.prepare(sql).bind(businessId);
