@@ -9,6 +9,7 @@ type StockItem = Product & { product_id: string; quantity: number };
 type Sale = { id: string; receipt_number: string; total: number; payment_method: string; created_at: string; branch_name?: string };
 type Expense = { id: string; category: string; description: string; amount: number; expense_date: string };
 type DashboardData = { today_sales: number; sales_count: number; today_expenses: number; estimated_profit: number; product_count: number; low_stock_count: number };
+type IntelligenceInsight = { type: string; severity: "urgent" | "warning"; title: string; product_id: string; product_name: string; branch_id: string; branch_name: string; current_stock: number; sold_last_7: number; sold_previous_7: number; daily_rate: number; days_cover: number | null; reason: string };
 type Module = "Dashboard" | "Products" | "Inventory" | "Sales" | "Expenses" | "Reports" | "Branches" | "Support";
 
 const API_URL = (import.meta.env.VITE_API_URL || "https://microbiz-manager-dev-api.xhanez21.workers.dev").replace(/\/$/, "");
@@ -42,6 +43,7 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
   const [branchId, setBranchId] = useState("");
   const [active, setActive] = useState<Module>("Dashboard");
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const [intelligence, setIntelligence] = useState<IntelligenceInsight[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [inventory, setInventory] = useState<StockItem[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
@@ -71,14 +73,16 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
 
   const refresh = useCallback(async (selectedBusiness = businessId, selectedBranch = branchId) => {
     if (!selectedBusiness) return;
-    const [dash, productData, branchData, saleData, expenseData] = await Promise.all([
+    const [dash, productData, branchData, saleData, expenseData, intelligenceData] = await Promise.all([
       api(`/api/dashboard?business_id=${encodeURIComponent(selectedBusiness)}${selectedBranch ? `&branch_id=${encodeURIComponent(selectedBranch)}` : ""}`),
       api(`/api/products?business_id=${encodeURIComponent(selectedBusiness)}`),
       api(`/api/branches?business_id=${encodeURIComponent(selectedBusiness)}`),
       api(`/api/sales?business_id=${encodeURIComponent(selectedBusiness)}`),
-      api(`/api/expenses?business_id=${encodeURIComponent(selectedBusiness)}`)
+      api(`/api/expenses?business_id=${encodeURIComponent(selectedBusiness)}`),
+      api(`/api/intelligence?business_id=${encodeURIComponent(selectedBusiness)}${selectedBranch ? `&branch_id=${encodeURIComponent(selectedBranch)}` : ""}`)
     ]);
     setDashboard(dash);
+    setIntelligence(intelligenceData.insights || []);
     setProducts(productData.products || []);
     setBranches(branchData.branches || []);
     setSales(saleData.sales || []);
@@ -182,13 +186,14 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
     <main className="main-area"><header className="topbar"><div className="mobile-brand"><div className="brand-mark">M</div><strong>MicroBiz</strong></div><div className="breadcrumb">Workspace <span>/</span> {active}</div><div className="topbar-right">
       <select aria-label="Select business" value={businessId} onChange={e => { setBusinessId(e.target.value); setBranchId(""); }}><option value="">Select business</option>{businesses.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
       <select aria-label="Select branch" value={branchId} onChange={e => setBranchId(e.target.value)}><option value="">All branches</option>{branches.filter(b => b.is_active !== 0).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+      <button className="notification-button" aria-label={`${intelligence.length} business intelligence alerts`} title="View business intelligence alerts" onClick={() => setActive("Dashboard")}>♧{intelligence.length > 0 && <span>{intelligence.length}</span>}</button>
     </div></header>
     <div className="page-content">
       <div className="live-notice"><span className="notice-dot" /> LIVE BUSINESS DATA</div>
       <section className="page-heading"><div><p className="eyebrow">BUSINESS MANAGEMENT</p><h1>{active}</h1><p className="subheading">{selectedBranch ? `Managing ${selectedBranch.name}` : "Your business overview across branches."}</p></div>{active === "Products" && <button className="primary-button" onClick={() => document.getElementById("product-name")?.focus()}>+ Add product</button>}</section>
       {error && <div className="alert error">{error}</div>}{notice && <div className="alert success">{notice}</div>}
       {loading && <div className="inline-loading">Refreshing records…</div>}
-      {active === "Dashboard" && <DashboardView data={dashboard} sales={sales.slice(0,5)} onNavigate={setActive} />}
+      {active === "Dashboard" && <DashboardView data={dashboard} sales={sales.slice(0,5)} insights={intelligence} onNavigate={setActive} />}
       {active === "Products" && <section className="module-grid"><div className="panel"><PanelTitle title="Add a product" subtitle="Create a product in your business catalog."/><form className="stack-form" onSubmit={createProduct}>
         <label>Product name<input id="product-name" required value={productForm.name} onChange={e=>setProductForm({...productForm,name:e.target.value})} placeholder="Product name"/></label>
         <label>SKU (optional)<input value={productForm.sku} onChange={e=>setProductForm({...productForm,sku:e.target.value})} placeholder="Barcode or SKU"/></label>
@@ -406,8 +411,15 @@ function SupportView({api,businessId}:{api:(path:string,options?:RequestInit)=>P
 function PanelTitle({title,subtitle}:{title:string;subtitle:string}) { return <div className="panel-heading"><div><h2>{title}</h2><p>{subtitle}</p></div></div>; }
 function Stat({label,value,note,tone}:{label:string;value:string;note:string;tone:string}) { return <div className="stat-card"><div className="stat-top"><span>{label}</span><span className={`stat-icon ${tone}`}>{tone==="green"?"↗":tone==="orange"?"−":tone==="blue"?"₱":"▤"}</span></div><strong>{value}</strong><small>{note}</small></div>; }
 function DataTable({headers,rows,empty}:{headers:string[];rows:string[][];empty:string}) { return <div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.length?rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{cell}</td>)}</tr>):<tr><td colSpan={headers.length} className="empty-cell">{empty}</td></tr>}</tbody></table></div>; }
-function DashboardView({data,sales,onNavigate}:{data:DashboardData|null;sales:Sale[];onNavigate:(m:Module)=>void}) {
+function DashboardView({data,sales,insights,onNavigate}:{data:DashboardData|null;sales:Sale[];insights:IntelligenceInsight[];onNavigate:(m:Module)=>void}) {
+  const fastSelling = insights.filter(item => item.type === "sales_spike").length;
+  const stockRisks = insights.filter(item => item.type === "stockout_risk" || item.type === "low_stock").length;
   return <><div className="stats-grid"><Stat label="Today's sales" value={money(data?.today_sales||0)} note={`${data?.sales_count||0} completed transactions`} tone="green"/><Stat label="Today's expenses" value={money(data?.today_expenses||0)} note="Recorded expenses" tone="orange"/><Stat label="Estimated profit" value={money(data?.estimated_profit||0)} note="Sales less expenses" tone="blue"/><Stat label="Products" value={String(data?.product_count||0)} note={`${data?.low_stock_count||0} low-stock items`} tone="purple"/></div>
+    <section className="panel intelligence-panel"><div className="panel-heading"><div><h2>Business Intelligence</h2><p>Demand changes and stock risks detected from your saved sales and inventory.</p></div><span className={insights.some(item=>item.severity==="urgent")?"intelligence-status urgent":"intelligence-status"}>{insights.length ? `${insights.length} alerts` : "Monitoring"}</span></div>
+      <div className="intelligence-metrics"><div><strong>{fastSelling}</strong><span>Sales accelerating</span></div><div><strong>{stockRisks}</strong><span>Stock risks</span></div><div><strong>{insights.filter(item=>item.severity==="urgent").length}</strong><span>Urgent</span></div></div>
+      <div className="intelligence-list">{insights.length ? insights.slice(0,8).map((item,index)=><article className={`intelligence-item ${item.severity}`} key={item.product_id+"-"+item.branch_id+"-"+item.type}><div className="intelligence-item-top"><strong>{item.product_name}</strong><span className={`intelligence-badge ${item.severity}`}>{item.severity==="urgent"?"URGENT":"REVIEW"}</span></div><p>{item.title} · {item.branch_name}</p><small>{item.reason}</small><div className="intelligence-meta"><span>{item.current_stock} units on hand</span><span>{item.sold_last_7} sold in 7 days</span>{item.days_cover !== null && <span>{item.days_cover} days of stock</span>}</div></article>) : <div className="intelligence-empty"><strong>No demand or stock risks detected.</strong><span>As sales are recorded, MicroBiz will compare the last 7 days with the previous 7 days and monitor stock coverage.</span></div>}</div>
+      <p className="intelligence-footnote">Signals use recorded sales from the last 14 days and current stock. Recommendations improve as more sales history and supplier lead-time data become available.</p>
+    </section>
     <div className="content-grid"><section className="panel"><PanelTitle title="Business performance" subtitle="Live totals from your saved transactions"/><div className="summary-lines"><div><span>Sales today</span><strong>{money(data?.today_sales||0)}</strong></div><div><span>Expenses today</span><strong>{money(data?.today_expenses||0)}</strong></div><div><span>Estimated profit today</span><strong>{money(data?.estimated_profit||0)}</strong></div></div></section><section className="panel"><PanelTitle title="Quick actions" subtitle="Go straight to a task"/><div className="quick-actions"><button onClick={()=>onNavigate("Products")}>＋ Add product</button><button onClick={()=>onNavigate("Inventory")}>▥ Adjust stock</button><button onClick={()=>onNavigate("Sales")}>↗ Record a sale</button><button onClick={()=>onNavigate("Expenses")}>− Record expense</button></div></section></div>
     <section className="panel activity-panel"><div className="panel-heading"><div><h2>Recent sales</h2><p>Latest saved transactions</p></div><button className="text-button" onClick={()=>onNavigate("Sales")}>View all →</button></div><DataTable headers={["RECEIPT","BRANCH","DATE","TOTAL"]} rows={sales.map(s=>[s.receipt_number,s.branch_name||"—",new Date(s.created_at).toLocaleString(),money(s.total)])} empty="Your sales will appear here after the first transaction."/></section>
   </>;
