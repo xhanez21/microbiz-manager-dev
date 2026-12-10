@@ -6,7 +6,7 @@ type Business = { id: string; name: string };
 type Branch = { id: string; name: string; address?: string | null; is_active?: number };
 type Product = { id: string; name: string; sku?: string | null; price: number; cost: number };
 type StockItem = Product & { product_id: string; quantity: number };
-type Sale = { id: string; receipt_number: string; total: number; payment_method: string; created_at: string; branch_name?: string };
+type Sale = { id: string; receipt_number: string; total: number; payment_method: string; created_at: string; status: string; branch_name?: string };
 type Expense = { id: string; category: string; description: string; amount: number; expense_date: string };
 type DashboardData = { today_sales: number; sales_count: number; today_expenses: number; estimated_profit: number; product_count: number; low_stock_count: number };
 type IntelligenceInsight = { type: string; severity: "urgent" | "warning"; title: string; product_id: string; product_name: string; branch_id: string; branch_name: string; current_stock: number; sold_last_7: number; sold_previous_7: number; daily_rate: number; days_cover: number | null; reason: string };
@@ -47,7 +47,7 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
   const [products, setProducts] = useState<Product[]>([]);
   const [inventory, setInventory] = useState<StockItem[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
-  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);\n  const [ownerPinConfigured, setOwnerPinConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -73,7 +73,7 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
 
   const refresh = useCallback(async (selectedBusiness = businessId, selectedBranch = branchId) => {
     if (!selectedBusiness) return;
-    const [dash, productData, branchData, saleData, expenseData, intelligenceData] = await Promise.all([
+    const [dash, productData, branchData, saleData, expenseData, intelligenceData, pinStatus] = await Promise.all([
       api(`/api/dashboard?business_id=${encodeURIComponent(selectedBusiness)}${selectedBranch ? `&branch_id=${encodeURIComponent(selectedBranch)}` : ""}`),
       api(`/api/products?business_id=${encodeURIComponent(selectedBusiness)}`),
       api(`/api/branches?business_id=${encodeURIComponent(selectedBusiness)}`),
@@ -86,7 +86,7 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
     setProducts(productData.products || []);
     setBranches(branchData.branches || []);
     setSales(saleData.sales || []);
-    setExpenses(expenseData.expenses || []);
+    setExpenses(expenseData.expenses || []);\n    setOwnerPinConfigured(!!pinStatus.configured);
     const chosen = (branchData.branches || []).find((b: Branch) => b.id === selectedBranch) || (branchData.branches || [])[0];
     if (chosen && chosen.id !== branchId) setBranchId(chosen.id);
     if (chosen) {
@@ -170,6 +170,36 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
     }, "Expense saved.");
   }
 
+
+  async function archiveProduct(product: Product) {
+    if (!window.confirm(`Archive "${product.name}"? It will be hidden from active product and inventory lists. Historical records will remain.`)) return;
+    await run(async () => { await api(`/api/products/${encodeURIComponent(product.id)}/archive`, { method: "POST", body: JSON.stringify({ reason: "Archived from product catalog" }) }); await refresh(); }, "Product archived. Historical records were preserved.");
+  }
+  async function clearInventory(item: StockItem) {
+    if (Number(item.quantity) <= 0) return;
+    if (!window.confirm(`Clear all ${item.quantity} units of "${item.name}" from ${selectedBranch?.name || "this branch"}? This creates a stock movement record.`)) return;
+    await run(async () => { await api("/api/inventory/clear", { method: "POST", body: JSON.stringify({ business_id: businessId, branch_id: branchId, product_id: item.product_id }) }); await refresh(); }, "Inventory cleared and recorded.");
+  }
+  async function configureOwnerPin() {
+    const pin = window.prompt("Create a 6–12 digit owner PIN. Keep it private.");
+    if (pin === null) return;
+    await run(async () => { await api("/api/security/owner-pin", { method: "PUT", body: JSON.stringify({ business_id: businessId, pin }) }); setOwnerPinConfigured(true); }, "Owner PIN saved securely.");
+  }
+  async function voidSale(sale: Sale) {
+    if (sale.status !== "completed") return;
+    if (!ownerPinConfigured) { setError("Set an owner PIN before voiding a sale."); return; }
+    if (!window.confirm(`Void receipt ${sale.receipt_number}? Its sold quantities will be returned to inventory. This cannot be undone.`)) return;
+    const pin = window.prompt("Enter your owner PIN to authorize this void.");
+    if (pin === null) return;
+    const reason = window.prompt("Why is this sale being voided?");
+    if (reason === null) return;
+    await run(async () => { await api(`/api/sales/${encodeURIComponent(sale.id)}/void`, { method: "POST", body: JSON.stringify({ pin, reason }) }); await refresh(); }, "Sale voided and stock restored.");
+  }
+  async function voidExpense(expense: Expense) {
+    if (!window.confirm(`Void expense "${expense.description}" for ${money(expense.amount)}? It will be removed from active expense totals, but its record will be preserved.`)) return;
+    await run(async () => { await api(`/api/expenses/${encodeURIComponent(expense.id)}/void`, { method: "POST", body: JSON.stringify({ reason: "Voided from expense history" }) }); await refresh(); }, "Expense voided. Historical record preserved.");
+  }
+
   if (loading && !businesses.length) return <div className="loading-screen">Connecting to your secure business workspace…</div>;
   if (!businesses.length) return <div className="onboarding-wrap"><form className="onboarding-card" onSubmit={createBusiness}>
     <div className="brand-mark">M</div><p className="eyebrow">GET STARTED</p><h1>Create your business workspace</h1><p className="muted">Your records will be stored securely in your own business workspace.</p>
@@ -198,24 +228,24 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
         <label>Product name<input id="product-name" required value={productForm.name} onChange={e=>setProductForm({...productForm,name:e.target.value})} placeholder="Product name"/></label>
         <label>SKU (optional)<input value={productForm.sku} onChange={e=>setProductForm({...productForm,sku:e.target.value})} placeholder="Barcode or SKU"/></label>
         <div className="form-row"><label>Selling price<input type="number" min="0" step="0.01" required value={productForm.price} onChange={e=>setProductForm({...productForm,price:e.target.value})}/></label><label>Unit cost<input type="number" min="0" step="0.01" value={productForm.cost} onChange={e=>setProductForm({...productForm,cost:e.target.value})}/></label></div><button className="primary-button" disabled={busy}>Save product</button>
-      </form></div><div className="panel"><PanelTitle title="Product catalog" subtitle={`${products.length} products`}/><DataTable headers={["PRODUCT","SKU","PRICE","COST"]} rows={products.map(p=>[p.name,p.sku || "—",money(p.price),money(p.cost)])} empty="No products yet. Add your first product." /></div></section>}
+      </form></div><div className="panel"><PanelTitle title="Product catalog" subtitle={`${products.length} products`}/><DataTable headers={["PRODUCT","SKU","PRICE","COST"]} rows={products.map(p=>[p.name,p.sku || "—",money(p.price),money(p.cost)])} empty="No products yet. Add your first product." actionLabel="Archive" onAction={i=>archiveProduct(products[i])} /></div></section>}
       {active === "Inventory" && <section className="module-grid"><div className="panel"><PanelTitle title="Adjust stock" subtitle="Add stock or record a stock reduction for the selected branch."/><form className="stack-form" onSubmit={adjustStock}>
         <label>Product<select required value={stockForm.product_id} onChange={e=>setStockForm({...stockForm,product_id:e.target.value})}><option value="">Select product</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
         <label>Quantity change<input type="number" step="0.01" required value={stockForm.quantity_change} onChange={e=>setStockForm({...stockForm,quantity_change:e.target.value})} placeholder="Use a positive number to add, negative to remove"/></label>
         <label>Note (optional)<input value={stockForm.notes} onChange={e=>setStockForm({...stockForm,notes:e.target.value})}/></label><button className="primary-button" disabled={busy || !branchId}>Update stock</button>{!branchId&&<small className="form-hint">Select a branch first.</small>}
-      </form></div><div className="panel"><PanelTitle title="Current inventory" subtitle={selectedBranch?.name || "Select a branch to view stock"}/><DataTable headers={["PRODUCT","SKU","ON HAND","SELLING PRICE"]} rows={inventory.map(p=>[p.name,p.sku||"—",String(p.quantity),money(p.price)])} empty="No inventory records yet. Add products and adjust stock." /></div></section>}
+      </form></div><div className="panel"><PanelTitle title="Current inventory" subtitle={selectedBranch?.name || "Select a branch to view stock"}/><DataTable headers={["PRODUCT","SKU","ON HAND","SELLING PRICE"]} rows={inventory.map(p=>[p.name,p.sku||"—",String(p.quantity),money(p.price)])} empty="No inventory records yet. Add products and adjust stock." actionLabel="Clear stock" onAction={i=>clearInventory(inventory[i])} /></div></section>}
       {active === "Sales" && <section className="module-grid"><div className="panel"><PanelTitle title="Record a sale" subtitle="Choose a product and quantity. Stock is deducted automatically."/><form className="stack-form" onSubmit={recordSale}>
         <label>Product<select required value={saleForm.product_id} onChange={e=>setSaleForm({...saleForm,product_id:e.target.value})}><option value="">Select product</option>{inventory.filter(p=>p.quantity>0).map(p=><option key={p.id} value={p.product_id}>{p.name} · {p.quantity} available · {money(p.price)}</option>)}</select></label>
         <label>Quantity<input type="number" min="0.01" step="0.01" required value={saleForm.quantity} onChange={e=>setSaleForm({...saleForm,quantity:e.target.value})}/></label>
         <label>Payment method<select value={saleForm.payment_method} onChange={e=>setSaleForm({...saleForm,payment_method:e.target.value})}><option value="cash">Cash</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option><option value="e_wallet">E-wallet</option></select></label>
         <button className="primary-button" disabled={busy || !branchId}>Complete sale</button>{!branchId&&<small className="form-hint">Select a branch first.</small>}
-      </form></div><div className="panel"><PanelTitle title="Recent sales" subtitle="Latest completed transactions"/><DataTable headers={["RECEIPT","BRANCH","DATE","TOTAL"]} rows={sales.map(s=>[s.receipt_number,s.branch_name||"—",new Date(s.created_at).toLocaleString(),money(s.total)])} empty="No sales recorded yet."/></div></section>}
+      </form></div><div className="panel"><PanelTitle title="Recent sales" subtitle="Completed transactions and void history"/><div className="security-pin-row"><span>{ownerPinConfigured ? "Owner PIN is configured." : "An owner PIN is required to void sales."}</span><button type="button" className="table-action" onClick={configureOwnerPin}>{ownerPinConfigured ? "Change PIN" : "Set owner PIN"}</button></div><DataTable headers={["RECEIPT","BRANCH","DATE","TOTAL","STATUS"]} rows={sales.map(s=>[s.receipt_number,s.branch_name||"—",new Date(s.created_at).toLocaleString(),money(s.total),s.status||"completed"])} empty="No sales recorded yet." actionLabel="Void sale" onAction={i=>voidSale(sales[i])}/></div></section>}
       {active === "Expenses" && <section className="module-grid"><div className="panel"><PanelTitle title="Record an expense" subtitle="Track business spending by category."/><form className="stack-form" onSubmit={recordExpense}>
         <label>Category<select value={expenseForm.category} onChange={e=>setExpenseForm({...expenseForm,category:e.target.value})}><option>Operating</option><option>Supplies</option><option>Utilities</option><option>Rent</option><option>Transport</option><option>Payroll</option><option>Other</option></select></label>
         <label>Description<input required value={expenseForm.description} onChange={e=>setExpenseForm({...expenseForm,description:e.target.value})} placeholder="What was this expense for?"/></label>
         <label>Amount<input type="number" min="0.01" step="0.01" required value={expenseForm.amount} onChange={e=>setExpenseForm({...expenseForm,amount:e.target.value})}/></label>
         <label>Payment method<select value={expenseForm.payment_method} onChange={e=>setExpenseForm({...expenseForm,payment_method:e.target.value})}><option value="cash">Cash</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option><option value="e_wallet">E-wallet</option></select></label><button className="primary-button" disabled={busy}>Save expense</button>
-      </form></div><div className="panel"><PanelTitle title="Expense history" subtitle={`${expenses.length} recorded expenses`}/><DataTable headers={["DESCRIPTION","CATEGORY","DATE","AMOUNT"]} rows={expenses.map(x=>[x.description,x.category,new Date(x.expense_date).toLocaleDateString(),money(x.amount)])} empty="No expenses recorded yet."/></div></section>}
+      </form></div><div className="panel"><PanelTitle title="Expense history" subtitle={`${expenses.length} recorded expenses`}/><DataTable headers={["DESCRIPTION","CATEGORY","DATE","AMOUNT"]} rows={expenses.map(x=>[x.description,x.category,new Date(x.expense_date).toLocaleDateString(),money(x.amount)])} empty="No expenses recorded yet." actionLabel="Void" onAction={i=>voidExpense(expenses[i])}/></div></section>}
       {active === "Reports" && <section className="panel"><PanelTitle title="Business summary" subtitle="Current totals from saved records."/><div className="stats-grid"><Stat label="Sales today" value={money(dashboard?.today_sales||0)} note={`${dashboard?.sales_count||0} transactions`} tone="green"/><Stat label="Expenses today" value={money(dashboard?.today_expenses||0)} note="Saved expenses" tone="orange"/><Stat label="Estimated net today" value={money(dashboard?.estimated_profit||0)} note="Sales less expenses" tone="blue"/><Stat label="Low-stock items" value={String(dashboard?.low_stock_count||0)} note="At or below 5 units" tone="purple"/></div></section>}
       {active === "Branches" && <section className="panel"><PanelTitle title="Your branches" subtitle="Branch records currently connected to your business."/><DataTable headers={["BRANCH","ADDRESS","STATUS"]} rows={branches.map(b=>[b.name,b.address||"—",b.is_active===0?"Inactive":"Active"])} empty="No branches found."/></section>}
       {active === "Support" && <SupportView api={api} businessId={businessId} />}
@@ -410,7 +440,7 @@ function SupportView({api,businessId}:{api:(path:string,options?:RequestInit)=>P
 
 function PanelTitle({title,subtitle}:{title:string;subtitle:string}) { return <div className="panel-heading"><div><h2>{title}</h2><p>{subtitle}</p></div></div>; }
 function Stat({label,value,note,tone}:{label:string;value:string;note:string;tone:string}) { return <div className="stat-card"><div className="stat-top"><span>{label}</span><span className={`stat-icon ${tone}`}>{tone==="green"?"↗":tone==="orange"?"−":tone==="blue"?"₱":"▤"}</span></div><strong>{value}</strong><small>{note}</small></div>; }
-function DataTable({headers,rows,empty}:{headers:string[];rows:string[][];empty:string}) { return <div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.length?rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{cell}</td>)}</tr>):<tr><td colSpan={headers.length} className="empty-cell">{empty}</td></tr>}</tbody></table></div>; }
+function DataTable({headers,rows,empty,actionLabel,onAction}:{headers:string[];rows:string[][];empty:string;actionLabel?:string;onAction?:(index:number)=>void}) { return <div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}{onAction&&<th>ACTION</th>}</tr></thead><tbody>{rows.length?rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{cell}</td>)}{onAction&&<td><button type="button" className="table-action" onClick={()=>onAction(i)}>{actionLabel||"Manage"}</button></td>}</tr>):<tr><td colSpan={headers.length+(onAction?1:0)} className="empty-cell">{empty}</td></tr>}</tbody></table></div>; }
 function DashboardView({data,sales,insights,onNavigate}:{data:DashboardData|null;sales:Sale[];insights:IntelligenceInsight[];onNavigate:(m:Module)=>void}) {
   const fastSelling = insights.filter(item => item.type === "sales_spike").length;
   const stockRisks = insights.filter(item => item.type === "stockout_risk" || item.type === "low_stock").length;
