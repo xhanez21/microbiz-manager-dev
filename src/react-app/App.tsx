@@ -9,10 +9,10 @@ type StockItem = Product & { product_id: string; quantity: number };
 type Sale = { id: string; receipt_number: string; total: number; payment_method: string; created_at: string; branch_name?: string };
 type Expense = { id: string; category: string; description: string; amount: number; expense_date: string };
 type DashboardData = { today_sales: number; sales_count: number; today_expenses: number; estimated_profit: number; product_count: number; low_stock_count: number };
-type Module = "Dashboard" | "Products" | "Inventory" | "Sales" | "Expenses" | "Reports" | "Branches";
+type Module = "Dashboard" | "Products" | "Inventory" | "Sales" | "Expenses" | "Reports" | "Branches" | "Support";
 
 const API_URL = (import.meta.env.VITE_API_URL || "https://microbiz-manager-dev-api.xhanez21.workers.dev").replace(/\/$/, "");
-const nav: Module[] = ["Dashboard", "Products", "Inventory", "Sales", "Expenses", "Reports", "Branches"];
+const nav: Module[] = ["Dashboard", "Products", "Inventory", "Sales", "Expenses", "Reports", "Branches", "Support"];
 
 function money(value: number) {
   return new Intl.NumberFormat(undefined, { style: "currency", currency: "PHP" }).format(Number(value || 0));
@@ -176,7 +176,7 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
 
   return <div className="app-shell">
     <aside className="sidebar"><div className="brand"><div className="brand-mark">M</div><div><strong>MicroBiz</strong><span>MANAGER</span></div></div>
-      <div className="nav-label">WORKSPACE</div><nav>{nav.map((item, i) => <button key={item} className={`nav-item ${active === item ? "active" : ""}`} onClick={() => setActive(item)}><span className="nav-icon">{["▦","▤","▥","↗","＋","▧","⌂"][i]}</span>{item}</button>)}</nav>
+      <div className="nav-label">WORKSPACE</div><nav>{nav.map((item, i) => <button key={item} className={`nav-item ${active === item ? "active" : ""}`} onClick={() => setActive(item)}><span className="nav-icon">{["▦","▤","▥","↗","＋","▧","⌂","?"][i]}</span>{item}</button>)}</nav>
       <div className="sidebar-bottom"><div className="store-avatar">MB</div><div className="store-info"><strong>{businesses.find(b => b.id === businessId)?.name || "My Business"}</strong><span>Owner workspace</span></div><span className="online-dot" /></div>
     </aside>
     <main className="main-area"><header className="topbar"><div className="mobile-brand"><div className="brand-mark">M</div><strong>MicroBiz</strong></div><div className="breadcrumb">Workspace <span>/</span> {active}</div><div className="topbar-right">
@@ -213,9 +213,51 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
       </form></div><div className="panel"><PanelTitle title="Expense history" subtitle={`${expenses.length} recorded expenses`}/><DataTable headers={["DESCRIPTION","CATEGORY","DATE","AMOUNT"]} rows={expenses.map(x=>[x.description,x.category,new Date(x.expense_date).toLocaleDateString(),money(x.amount)])} empty="No expenses recorded yet."/></div></section>}
       {active === "Reports" && <section className="panel"><PanelTitle title="Business summary" subtitle="Current totals from saved records."/><div className="stats-grid"><Stat label="Sales today" value={money(dashboard?.today_sales||0)} note={`${dashboard?.sales_count||0} transactions`} tone="green"/><Stat label="Expenses today" value={money(dashboard?.today_expenses||0)} note="Saved expenses" tone="orange"/><Stat label="Estimated net today" value={money(dashboard?.estimated_profit||0)} note="Sales less expenses" tone="blue"/><Stat label="Low-stock items" value={String(dashboard?.low_stock_count||0)} note="At or below 5 units" tone="purple"/></div></section>}
       {active === "Branches" && <section className="panel"><PanelTitle title="Your branches" subtitle="Branch records currently connected to your business."/><DataTable headers={["BRANCH","ADDRESS","STATUS"]} rows={branches.map(b=>[b.name,b.address||"—",b.is_active===0?"Inactive":"Active"])} empty="No branches found."/></section>}
+      {active === "Support" && <SupportView api={api} businessId={businessId} />}
       <footer>MicroBiz Manager · Development Workspace · Your records are saved to your business database.</footer>
     </div></main>
   </div>;
+}
+
+
+type SupportConversation = { id: string; subject: string; status: string; owner_email?: string; last_message_at: string };
+type SupportMessage = { id: string; sender_type: string; message: string; created_at: string };
+function SupportView({api,businessId}:{api:(path:string,options?:RequestInit)=>Promise<any>;businessId:string}) {
+  const [isAdmin,setIsAdmin] = useState(false);
+  const [items,setItems] = useState<SupportConversation[]>([]);
+  const [selected,setSelected] = useState("");
+  const [messages,setMessages] = useState<SupportMessage[]>([]);
+  const [subject,setSubject] = useState("");
+  const [draft,setDraft] = useState("");
+  const [loading,setLoading] = useState(true);
+  const [error,setError] = useState("");
+  const [status,setStatus] = useState("");
+  const loadList = useCallback(async () => {
+    const [adminData,list] = await Promise.all([api("/api/support/admin-check"),api("/api/support/conversations")]);
+    setIsAdmin(!!adminData.is_admin);
+    setItems(list.conversations || []);
+  },[api]);
+  const loadMessages = useCallback(async (id:string) => {
+    const data = await api("/api/support/conversations/"+encodeURIComponent(id)+"/messages");
+    setMessages(data.messages || []);
+  },[api]);
+  useEffect(()=>{let live=true;(async()=>{try{await loadList();}catch(e){if(live)setError(e instanceof Error?e.message:"Could not load support");}finally{if(live)setLoading(false);}})();return()=>{live=false;};},[loadList]);
+  useEffect(()=>{if(!selected)return;loadMessages(selected).catch(e=>setError(e instanceof Error?e.message:"Could not load messages"));},[selected,loadMessages]);
+  async function startConversation(e:FormEvent){e.preventDefault();setError("");try{const result=await api("/api/support/conversations",{method:"POST",body:JSON.stringify({subject,message:draft,business_id:businessId||null})});setSubject("");setDraft("");await loadList();setSelected(result.conversation.id);await loadMessages(result.conversation.id);}catch(e){setError(e instanceof Error?e.message:"Could not start conversation");}}
+  async function sendReply(e:FormEvent){e.preventDefault();if(!selected||!draft.trim())return;setError("");try{await api("/api/support/conversations/"+encodeURIComponent(selected)+"/messages",{method:"POST",body:JSON.stringify({message:draft})});setDraft("");await loadMessages(selected);await loadList();}catch(e){setError(e instanceof Error?e.message:"Message could not be sent");}}
+  async function changeStatus(next:string){try{await api("/api/support/conversations/"+encodeURIComponent(selected)+"/status",{method:"PATCH",body:JSON.stringify({status:next})});await loadList();}catch(e){setError(e instanceof Error?e.message:"Status could not be updated");}}
+  if(loading)return <div className="panel">Loading support…</div>;
+  return <section className="support-layout">
+    <div className="panel support-list"><PanelTitle title={isAdmin?"Support inbox":"Your support requests"} subtitle={isAdmin?"Customer conversations":"Get help from the MicroBiz team"}/>
+      {!isAdmin&&<form className="stack-form support-new" onSubmit={startConversation}><label>What do you need help with?<input required value={subject} onChange={e=>setSubject(e.target.value)} placeholder="Short subject"/></label><label>Your message<textarea required rows={3} value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Describe what you need help with…"/></label><button className="primary-button">Start a conversation</button></form>}
+      {items.length===0?<p className="muted">No conversations yet.</p>:items.map(item=><button key={item.id} className={"support-thread "+(selected===item.id?"selected":"")} onClick={()=>setSelected(item.id)}><strong>{item.subject}</strong><span>{isAdmin?(item.owner_email||"Customer")+" · ":""}{item.status} · {new Date(item.last_message_at).toLocaleString()}</span></button>)}
+    </div>
+    <div className="panel support-chat"><PanelTitle title={selected?(items.find(x=>x.id===selected)?.subject||"Conversation"):"Messages"} subtitle={selected?"Reply here and our team will follow up.":"Select a conversation to view messages."}/>
+      {selected&&<><div className="support-messages">{messages.map(m=><div key={m.id} className={"support-message "+(m.sender_type==="admin"?"from-admin":"from-owner")}><small>{m.sender_type==="admin"?"MicroBiz Support":"You"} · {new Date(m.created_at).toLocaleString()}</small><p>{m.message}</p></div>)}</div>{isAdmin&&<div className="support-status"><span>Status: {items.find(x=>x.id===selected)?.status}</span><select value={items.find(x=>x.id===selected)?.status||"open"} onChange={e=>changeStatus(e.target.value)}><option value="open">Open</option><option value="pending">Pending</option><option value="closed">Closed</option></select></div>}<form className="support-reply" onSubmit={sendReply}><textarea required rows={2} value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a reply…"/><button className="primary-button">Send</button></form></>}
+      {!selected&&<p className="muted">Choose a conversation from the list.</p>}
+      {error&&<div className="alert error">{error}</div>}
+    </div>
+  </section>;
 }
 
 function PanelTitle({title,subtitle}:{title:string;subtitle:string}) { return <div className="panel-heading"><div><h2>{title}</h2><p>{subtitle}</p></div></div>; }
