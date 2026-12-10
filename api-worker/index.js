@@ -181,7 +181,7 @@ async function handle(request, env, ctx, url, origin) {
   if (productMatch && method === "PATCH") {
     const data = await body(request);
     const productId = productMatch[1];
-    const current = await env.DB.prepare("SELECT id, business_id FROM products WHERE id = ?").bind(productId).first<{id:string;business_id:string}>();
+    const current = await env.DB.prepare("SELECT id, business_id FROM products WHERE id = ?").bind(productId).first();
     if (!current) throw new Error("Product not found");
     await requireBusiness(env, ctx.ownerId, current.business_id);
     const name = String(data.name || "").trim();
@@ -265,7 +265,7 @@ async function handle(request, env, ctx, url, origin) {
         .bind(productId, businessId).first();
       if (!product) throw new Error("A selected product was not found");
       const stock = await env.DB.prepare("SELECT quantity FROM branch_stock WHERE branch_id = ? AND product_id = ?")
-        .bind(branchId, productId).first<{quantity:number}>();
+        .bind(branchId, productId).first();
       const available = Number(stock?.quantity || 0);
       if (available < quantity) throw new Error("Insufficient stock for " + product.name);
       const unitPrice = item.unit_price === undefined ? Number(product.price) : number(item.unit_price, "Unit price");
