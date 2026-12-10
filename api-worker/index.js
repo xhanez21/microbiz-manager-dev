@@ -353,6 +353,66 @@ async function handle(request, env, ctx, url, origin) {
     return json({ today_sales: Number(sales?.total || 0), sales_count: Number(sales?.count || 0), today_expenses: Number(expenses?.total || 0), estimated_profit: Number(sales?.total || 0) - Number(expenses?.total || 0), product_count: Number(products?.total || 0), low_stock_count: Number(lowStock?.total || 0) }, 200, origin);
   }
 
+
+  // Support chat: access is enforced on the server using the configured Clerk user ID.
+  const admin = !!env.ADMIN_CLERK_USER_ID && ctx.clerkId === env.ADMIN_CLERK_USER_ID;
+  if (path === "/api/support/admin-check" && method === "GET") {
+    return json({ is_admin: admin }, 200, origin);
+  }
+  if (path === "/api/support/conversations" && method === "GET") {
+    const result = admin
+      ? await env.DB.prepare(`SELECT c.*, u.email AS owner_email FROM support_conversations c JOIN users u ON u.id = c.owner_id ORDER BY c.last_message_at DESC LIMIT 200`).all()
+      : await env.DB.prepare("SELECT * FROM support_conversations WHERE owner_id = ? ORDER BY last_message_at DESC LIMIT 100").bind(ctx.ownerId).all();
+    return json({ conversations: result.results || [] }, 200, origin);
+  }
+  if (path === "/api/support/conversations" && method === "POST") {
+    const data = await body(request);
+    const subject = String(data.subject || "").trim().slice(0, 120);
+    const message = String(data.message || "").trim().slice(0, 5000);
+    const businessId = data.business_id ? String(data.business_id) : null;
+    if (!subject || !message) throw new Error("A subject and message are required");
+    if (businessId) await requireBusiness(env, ctx.ownerId, businessId);
+    const conversationId = id();
+    const messageId = id();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO support_conversations (id, owner_id, business_id, subject, status, last_message_at) VALUES (?, ?, ?, ?, 'open', CURRENT_TIMESTAMP)").bind(conversationId, ctx.ownerId, businessId, subject),
+      env.DB.prepare("INSERT INTO support_messages (id, conversation_id, sender_id, sender_type, message) VALUES (?, ?, ?, 'owner', ?)").bind(messageId, conversationId, ctx.ownerId, message)
+    ]);
+    return json({ conversation: { id: conversationId, owner_id: ctx.ownerId, business_id: businessId, subject, status: "open" } }, 201, origin);
+  }
+  const supportMatch = path.match(/^\/api\/support\/conversations\/([^/]+)(?:\/(messages|status))?$/);
+  if (supportMatch) {
+    const conversationId = supportMatch[1];
+    const subroute = supportMatch[2] || "";
+    const conversation = await env.DB.prepare("SELECT * FROM support_conversations WHERE id = ?").bind(conversationId).first();
+    if (!conversation) throw new Error("Support conversation not found");
+    if (!admin && conversation.owner_id !== ctx.ownerId) throw new Error("Support conversation not found or access denied");
+    if (subroute === "messages" && method === "GET") {
+      const result = await env.DB.prepare("SELECT id, sender_type, message, created_at FROM support_messages WHERE conversation_id = ? ORDER BY created_at ASC").bind(conversationId).all();
+      return json({ messages: result.results || [] }, 200, origin);
+    }
+    if (subroute === "messages" && method === "POST") {
+      const data = await body(request);
+      const message = String(data.message || "").trim().slice(0, 5000);
+      if (!message) throw new Error("Message cannot be empty");
+      const messageId = id();
+      const senderType = admin ? "admin" : "owner";
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO support_messages (id, conversation_id, sender_id, sender_type, message) VALUES (?, ?, ?, ?, ?)").bind(messageId, conversationId, admin ? ctx.clerkId : ctx.ownerId, senderType, message),
+        env.DB.prepare("UPDATE support_conversations SET last_message_at = CURRENT_TIMESTAMP, status = ? WHERE id = ?").bind(admin ? "pending" : "open", conversationId)
+      ]);
+      return json({ sent: true, message: { id: messageId, sender_type: senderType, message } }, 201, origin);
+    }
+    if (subroute === "status" && method === "PATCH") {
+      if (!admin) throw new Error("Administrator access required");
+      const data = await body(request);
+      const status = String(data.status || "");
+      if (!["open", "pending", "closed"].includes(status)) throw new Error("Invalid support status");
+      await env.DB.prepare("UPDATE support_conversations SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(status, conversationId).run();
+      return json({ updated: true }, 200, origin);
+    }
+  }
+
   return json({ error: "Endpoint not found" }, 404, origin);
 }
 
