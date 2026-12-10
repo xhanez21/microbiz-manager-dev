@@ -255,7 +255,7 @@ async function handle(request, env, ctx, url, origin) {
     await requireBusiness(env, ctx.ownerId, businessId);
     await requireBranch(env, businessId, branchId);
     if (!Array.isArray(data.items) || data.items.length === 0) throw new Error("At least one sale item is required");
-    const preparedItems: any[] = [];
+    const preparedItems = [];
     let subtotal = 0;
     for (const item of data.items) {
       const productId = String(item.product_id || "");
