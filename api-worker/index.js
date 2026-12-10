@@ -109,6 +109,22 @@ async function requireBranch(env, businessId, branchId) {
     .bind(branchId, businessId).first();
   if (!row) throw new Error("Active branch not found");
 }
+
+// Owner PIN helpers. PINs are stored only as PBKDF2 hashes.
+async function hashOwnerPin(pin, saltBytes) {
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: saltBytes, iterations: 150000, hash: "SHA-256" }, material, 256);
+  return new Uint8Array(bits);
+}
+function toHex(bytes) { return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""); }
+function fromHex(hex) { return new Uint8Array((hex.match(/.{2}/g) || []).map(x => parseInt(x, 16))); }
+function constantTimeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
 async function handle(request, env, ctx, url, origin) {
   const path = url.pathname;
   const method = request.method;
@@ -159,10 +175,55 @@ async function handle(request, env, ctx, url, origin) {
     return json({ branch: { id: branchId, name } }, 201, origin);
   }
 
+
+  // Owner PIN status and setup/change. The PIN is never returned to the browser.
+  if (path === "/api/security/owner-pin/status" && method === "GET") {
+    const businessId = url.searchParams.get("business_id") || "";
+    await requireBusiness(env, ctx.ownerId, businessId);
+    const row = await env.DB.prepare("SELECT business_id FROM business_owner_pins WHERE business_id = ?").bind(businessId).first();
+    return json({ configured: !!row }, 200, origin);
+  }
+  if (path === "/api/security/owner-pin" && method === "PUT") {
+    const data = await body(request);
+    const businessId = String(data.business_id || "");
+    const pin = String(data.pin || "");
+    await requireBusiness(env, ctx.ownerId, businessId);
+    if (!/^\d{6,12}$/.test(pin)) throw new Error("Owner PIN must contain 6 to 12 digits.");
+    const current = await env.DB.prepare("SELECT pin_salt, pin_hash FROM business_owner_pins WHERE business_id = ?").bind(businessId).first();
+    if (current) {
+      const oldPin = String(data.old_pin || "");
+      if (!/^\d{6,12}$/.test(oldPin)) throw new Error("Enter your current owner PIN to change it.");
+      const oldHash = await hashOwnerPin(oldPin, fromHex(current.pin_salt));
+      if (!constantTimeEqual(oldHash, fromHex(current.pin_hash))) throw new Error("Current owner PIN is incorrect.");
+    }
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const hash = await hashOwnerPin(pin, salt);
+    await env.DB.prepare(`
+      INSERT INTO business_owner_pins (business_id, owner_user_id, pin_salt, pin_hash, failed_attempts, locked_until, updated_at)
+      VALUES (?, ?, ?, ?, 0, NULL, CURRENT_TIMESTAMP)
+      ON CONFLICT(business_id) DO UPDATE SET owner_user_id = excluded.owner_user_id, pin_salt = excluded.pin_salt,
+        pin_hash = excluded.pin_hash, failed_attempts = 0, locked_until = NULL, updated_at = CURRENT_TIMESTAMP
+    `).bind(businessId, ctx.ownerId, toHex(salt), toHex(hash)).run();
+    return json({ configured: true }, 200, origin);
+  }
+
+  // Archive products without deleting rows referenced by sales or inventory history.
+  const archiveProductMatch = path.match(/^\/api\/products\/([^/]+)\/archive$/);
+  if (archiveProductMatch && method === "POST") {
+    const data = await body(request);
+    const productId = archiveProductMatch[1];
+    const product = await env.DB.prepare("SELECT id, business_id FROM products WHERE id = ?").bind(productId).first();
+    if (!product) throw new Error("Product not found.");
+    await requireBusiness(env, ctx.ownerId, product.business_id);
+    await env.DB.prepare("INSERT OR IGNORE INTO archived_products (product_id, business_id, archived_by, reason) VALUES (?, ?, ?, ?)")
+      .bind(productId, product.business_id, ctx.ownerId, String(data.reason || "Archived by owner").slice(0, 300)).run();
+    return json({ archived: true }, 200, origin);
+  }
+
   if (path === "/api/products" && method === "GET") {
     const businessId = url.searchParams.get("business_id") || "";
     await requireBusiness(env, ctx.ownerId, businessId);
-    const result = await env.DB.prepare("SELECT id, name, sku, price, cost, created_at FROM products WHERE business_id = ? ORDER BY name")
+    const result = await env.DB.prepare("SELECT p.id, p.name, p.sku, p.price, p.cost, p.created_at FROM products p WHERE p.business_id = ? AND NOT EXISTS (SELECT 1 FROM archived_products ap WHERE ap.product_id = p.id) ORDER BY p.name")
       .bind(businessId).all();
     return json({ products: result.results }, 200, origin);
   }
@@ -238,6 +299,87 @@ async function handle(request, env, ctx, url, origin) {
     return json({ adjusted: true, quantity_before: before, quantity_after: after }, 200, origin);
   }
 
+
+  // Clear current stock with a traceable stock-out movement; never delete movement history.
+  if (path === "/api/inventory/clear" && method === "POST") {
+    const data = await body(request);
+    const businessId = String(data.business_id || "");
+    const branchId = String(data.branch_id || "");
+    const productId = String(data.product_id || "");
+    await requireBusiness(env, ctx.ownerId, businessId);
+    await requireBranch(env, businessId, branchId);
+    const stock = await env.DB.prepare("SELECT quantity FROM branch_stock WHERE branch_id = ? AND product_id = ?")
+      .bind(branchId, productId).first();
+    const before = Number(stock?.quantity || 0);
+    if (before <= 0) throw new Error("There is no stock to clear.");
+    const movementId = id();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE branch_stock SET quantity = 0 WHERE branch_id = ? AND product_id = ? AND quantity = ?")
+        .bind(branchId, productId, before),
+      env.DB.prepare("INSERT INTO inventory_movements (id, business_id, branch_id, product_id, movement_type, quantity_change, quantity_before, quantity_after, notes) VALUES (?, ?, ?, ?, 'stock_clear', ?, ?, 0, ?)")
+        .bind(movementId, businessId, branchId, productId, -before, before, "Inventory cleared by owner")
+    ]);
+    return json({ cleared: true, quantity_before: before, quantity_after: 0 }, 200, origin);
+  }
+
+
+  // Void a completed sale with owner PIN verification and one-time stock restoration.
+  const voidSaleMatch = path.match(/^\/api\/sales\/([^/]+)\/void$/);
+  if (voidSaleMatch && method === "POST") {
+    const data = await body(request);
+    const saleId = voidSaleMatch[1];
+    const sale = await env.DB.prepare("SELECT id, business_id, branch_id, status FROM sales WHERE id = ?").bind(saleId).first();
+    if (!sale) throw new Error("Sale not found.");
+    await requireBusiness(env, ctx.ownerId, sale.business_id);
+    if (sale.status !== "completed") throw new Error("Only completed sales can be voided.");
+    const pinRow = await env.DB.prepare("SELECT pin_salt, pin_hash, failed_attempts, locked_until FROM business_owner_pins WHERE business_id = ? AND owner_user_id = ?")
+      .bind(sale.business_id, ctx.ownerId).first();
+    if (!pinRow) throw new Error("Set an owner PIN before voiding sales.");
+    if (pinRow.locked_until && new Date(pinRow.locked_until + "Z").getTime() > Date.now()) throw new Error("Owner PIN is temporarily locked. Try again later.");
+    const pin = String(data.pin || "");
+    const submittedHash = /^\d{6,12}$/.test(pin) ? await hashOwnerPin(pin, fromHex(pinRow.pin_salt)) : new Uint8Array(32);
+    if (!constantTimeEqual(submittedHash, fromHex(pinRow.pin_hash))) {
+      const attempts = Number(pinRow.failed_attempts || 0) + 1;
+      await env.DB.prepare("UPDATE business_owner_pins SET failed_attempts = ?, locked_until = CASE WHEN ? >= 5 THEN datetime('now', '+15 minutes') ELSE NULL END WHERE business_id = ?")
+        .bind(attempts, attempts, sale.business_id).run();
+      throw new Error(attempts >= 5 ? "Too many incorrect PIN attempts. Try again in 15 minutes." : "Incorrect owner PIN.");
+    }
+    const reason = String(data.reason || "").trim();
+    if (reason.length < 3) throw new Error("Enter a short reason for voiding this sale.");
+    const items = await env.DB.prepare("SELECT product_id, SUM(quantity) AS quantity FROM sale_items WHERE sale_id = ? AND product_id IS NOT NULL GROUP BY product_id")
+      .bind(saleId).all();
+    const statements = [
+      env.DB.prepare("UPDATE sales SET status = 'voided' WHERE id = ? AND business_id = ? AND status = 'completed'")
+        .bind(saleId, sale.business_id),
+      env.DB.prepare("INSERT INTO sale_voids (sale_id, business_id, voided_by, reason) SELECT ?, ?, ?, ? WHERE changes() = 1")
+        .bind(saleId, sale.business_id, ctx.ownerId, reason.slice(0, 300)),
+      env.DB.prepare("UPDATE business_owner_pins SET failed_attempts = 0, locked_until = NULL WHERE business_id = ?").bind(sale.business_id)
+    ];
+    for (const item of items.results) {
+      const quantity = Number(item.quantity || 0);
+      if (quantity <= 0) continue;
+      statements.push(
+        env.DB.prepare(`UPDATE branch_stock SET quantity = quantity + ?
+          WHERE branch_id = ? AND product_id = ?
+          AND EXISTS (SELECT 1 FROM sale_voids WHERE sale_id = ?)
+          AND NOT EXISTS (SELECT 1 FROM inventory_movements WHERE reference_type = 'sale_void' AND reference_id = ? AND product_id = ?)`)
+          .bind(quantity, sale.branch_id, item.product_id, saleId, saleId, item.product_id),
+        env.DB.prepare(`INSERT INTO inventory_movements
+          (id, business_id, branch_id, product_id, movement_type, quantity_change, quantity_before, quantity_after, reference_type, reference_id, notes)
+          SELECT ?, ?, ?, ?, 'sale_void', ?, quantity - ?, quantity, 'sale_void', ?, ?
+          FROM branch_stock
+          WHERE branch_id = ? AND product_id = ?
+          AND EXISTS (SELECT 1 FROM sale_voids WHERE sale_id = ?)
+          AND NOT EXISTS (SELECT 1 FROM inventory_movements WHERE reference_type = 'sale_void' AND reference_id = ? AND product_id = ?)`)
+          .bind(id(), sale.business_id, sale.branch_id, item.product_id, quantity, quantity, saleId, reason.slice(0, 300), sale.branch_id, item.product_id, saleId, saleId, item.product_id)
+      );
+    }
+    await env.DB.batch(statements);
+    const voided = await env.DB.prepare("SELECT sale_id FROM sale_voids WHERE sale_id = ?").bind(saleId).first();
+    if (!voided) throw new Error("Sale could not be voided. It may already have been processed.");
+    return json({ voided: true, stock_restored: true }, 200, origin);
+  }
+
   if (path === "/api/sales" && method === "GET") {
     const businessId = url.searchParams.get("business_id") || "";
     await requireBusiness(env, ctx.ownerId, businessId);
@@ -306,10 +448,24 @@ async function handle(request, env, ctx, url, origin) {
     return json({ sale: { id: saleId, receipt_number: receipt, subtotal, discount, tax, total, payment_method: data.payment_method || "cash" } }, 201, origin);
   }
 
+
+  const voidExpenseMatch = path.match(/^\/api\/expenses\/([^/]+)\/void$/);
+  if (voidExpenseMatch && method === "POST") {
+    const data = await body(request);
+    const expenseId = voidExpenseMatch[1];
+    const expense = await env.DB.prepare("SELECT id, business_id FROM expenses WHERE id = ?").bind(expenseId).first();
+    if (!expense) throw new Error("Expense not found.");
+    await requireBusiness(env, ctx.ownerId, expense.business_id);
+    const reason = String(data.reason || "Voided by owner").trim().slice(0, 300);
+    await env.DB.prepare("INSERT OR IGNORE INTO expense_voids (expense_id, business_id, voided_by, reason) VALUES (?, ?, ?, ?)")
+      .bind(expenseId, expense.business_id, ctx.ownerId, reason).run();
+    return json({ voided: true }, 200, origin);
+  }
+
   if (path === "/api/expenses" && method === "GET") {
     const businessId = url.searchParams.get("business_id") || "";
     await requireBusiness(env, ctx.ownerId, businessId);
-    const result = await env.DB.prepare("SELECT * FROM expenses WHERE business_id = ? ORDER BY expense_date DESC LIMIT 300")
+    const result = await env.DB.prepare("SELECT e.* FROM expenses e WHERE e.business_id = ? AND NOT EXISTS (SELECT 1 FROM expense_voids ev WHERE ev.expense_id = e.id) ORDER BY e.expense_date DESC LIMIT 300")
       .bind(businessId).all();
     return json({ expenses: result.results }, 200, origin);
   }
