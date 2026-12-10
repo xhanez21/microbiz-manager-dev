@@ -262,7 +262,7 @@ async function handle(request, env, ctx, url, origin) {
       const quantity = number(item.quantity, "Quantity");
       if (quantity <= 0) throw new Error("Quantity must be greater than zero");
       const product = await env.DB.prepare("SELECT id, name, price, cost FROM products WHERE id = ? AND business_id = ?")
-        .bind(productId, businessId).first<any>();
+        .bind(productId, businessId).first();
       if (!product) throw new Error("A selected product was not found");
       const stock = await env.DB.prepare("SELECT quantity FROM branch_stock WHERE branch_id = ? AND product_id = ?")
         .bind(branchId, productId).first<{quantity:number}>();
@@ -339,8 +339,8 @@ async function handle(request, env, ctx, url, origin) {
     const stockSql = `SELECT COUNT(*) AS total FROM products p LEFT JOIN branch_stock bs ON bs.product_id = p.id ${branchId ? "AND bs.branch_id = ?" : ""} WHERE p.business_id = ? AND COALESCE(bs.quantity, 0) <= 5`;
     const bindBusinessThenBranch = (sql) => branchId ? env.DB.prepare(sql).bind(businessId, branchId) : env.DB.prepare(sql).bind(businessId);\n    const bindStock = (sql) => branchId ? env.DB.prepare(sql).bind(branchId, businessId) : env.DB.prepare(sql).bind(businessId);
     const [sales, expenses, products, lowStock] = await Promise.all([
-      bind(salesSql).first<any>(), bind(expenseSql).first<any>(),
-      env.DB.prepare(productSql).bind(businessId).first<any>(), bind(stockSql).first<any>()
+      bind(salesSql).first(), bind(expenseSql).first(),
+      env.DB.prepare(productSql).bind(businessId).first(), bind(stockSql).first()
     ]);
     return json({ today_sales: Number(sales?.total || 0), sales_count: Number(sales?.count || 0), today_expenses: Number(expenses?.total || 0), estimated_profit: Number(sales?.total || 0) - Number(expenses?.total || 0), product_count: Number(products?.total || 0), low_stock_count: Number(lowStock?.total || 0) }, 200, origin);
   }
