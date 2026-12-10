@@ -47,7 +47,8 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
   const [products, setProducts] = useState<Product[]>([]);
   const [inventory, setInventory] = useState<StockItem[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
-  const [expenses, setExpenses] = useState<Expense[]>([]);\n  const [ownerPinConfigured, setOwnerPinConfigured] = useState(false);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [ownerPinConfigured, setOwnerPinConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -79,14 +80,16 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
       api(`/api/branches?business_id=${encodeURIComponent(selectedBusiness)}`),
       api(`/api/sales?business_id=${encodeURIComponent(selectedBusiness)}`),
       api(`/api/expenses?business_id=${encodeURIComponent(selectedBusiness)}`),
-      api(`/api/intelligence?business_id=${encodeURIComponent(selectedBusiness)}${selectedBranch ? `&branch_id=${encodeURIComponent(selectedBranch)}` : ""}`)
+      api(`/api/intelligence?business_id=${encodeURIComponent(selectedBusiness)}${selectedBranch ? `&branch_id=${encodeURIComponent(selectedBranch)}` : ""}`),
+      api(`/api/security/owner-pin/status?business_id=${encodeURIComponent(selectedBusiness)}`)
     ]);
     setDashboard(dash);
     setIntelligence(intelligenceData.insights || []);
     setProducts(productData.products || []);
     setBranches(branchData.branches || []);
     setSales(saleData.sales || []);
-    setExpenses(expenseData.expenses || []);\n    setOwnerPinConfigured(!!pinStatus.configured);
+    setExpenses(expenseData.expenses || []);
+    setOwnerPinConfigured(!!pinStatus.configured);
     const chosen = (branchData.branches || []).find((b: Branch) => b.id === selectedBranch) || (branchData.branches || [])[0];
     if (chosen && chosen.id !== branchId) setBranchId(chosen.id);
     if (chosen) {
