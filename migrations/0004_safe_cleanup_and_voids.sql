@@ -11,16 +11,6 @@ CREATE TABLE IF NOT EXISTS archived_products (
   FOREIGN KEY (business_id) REFERENCES businesses(id)
 );
 
-CREATE TABLE IF NOT EXISTS inventory_clear_audit (
-  id TEXT PRIMARY KEY,
-  business_id TEXT NOT NULL,
-  branch_id TEXT NOT NULL,
-  product_id TEXT NOT NULL,
-  cleared_by TEXT NOT NULL,
-  quantity_before REAL NOT NULL,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
 CREATE TABLE IF NOT EXISTS business_owner_pins (
   business_id TEXT PRIMARY KEY,
   owner_user_id TEXT NOT NULL,
