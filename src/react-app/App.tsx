@@ -32,7 +32,7 @@ function App() {
     <small className="auth-footnote">Secure account access powered by Clerk.</small>
   </div></div>;
 
-  return <><div className="auth-session-bar"><span>Signed in as <strong>{user?.fullName || user?.primaryEmailAddress?.emailAddress || "Owner"}</strong></span><span className="api-status">{apiStatus}</span><UserButton /></div><Workspace getToken={getToken} onApiStatus={setApiStatus} /><AiSupportWidget /></>;
+  return <><div className="auth-session-bar"><span>Signed in as <strong>{user?.fullName || user?.primaryEmailAddress?.emailAddress || "Owner"}</strong></span><span className="api-status">{apiStatus}</span><UserButton /></div><Workspace getToken={getToken} onApiStatus={setApiStatus} /></>;
 }
 
 function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string | null>; onApiStatus: (value: string) => void }) {
@@ -174,7 +174,7 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
     {error && <div className="alert error">{error}</div>}<button className="primary-button full" disabled={busy}>{busy ? "Creating…" : "Create workspace"}</button>
   </form></div>;
 
-  return <div className="app-shell">
+  return <><div className="app-shell">
     <aside className="sidebar"><div className="brand"><div className="brand-mark">M</div><div><strong>MicroBiz</strong><span>MANAGER</span></div></div>
       <div className="nav-label">WORKSPACE</div><nav>{nav.map((item, i) => <button key={item} className={`nav-item ${active === item ? "active" : ""}`} onClick={() => setActive(item)}><span className="nav-icon">{["▦","▤","▥","↗","＋","▧","⌂","?"][i]}</span>{item}</button>)}</nav>
       <div className="sidebar-bottom"><div className="store-avatar">MB</div><div className="store-info"><strong>{businesses.find(b => b.id === businessId)?.name || "My Business"}</strong><span>Owner workspace</span></div><span className="online-dot" /></div>
@@ -216,16 +216,20 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
       {active === "Support" && <SupportView api={api} businessId={businessId} />}
       <footer>MicroBiz Manager · Development Workspace · Your records are saved to your business database.</footer>
     </div></main>
-  </div>;
+  </div><AiSupportWidget api={api} businessId={businessId} branchId={branchId} onOpenSupport={() => setActive("Support")} /></>;
 }
 
 
-
-function AiSupportWidget() {
+type AiMessage = { role: "user" | "assistant"; text: string };
+function AiSupportWidget({ api, businessId, branchId, onOpenSupport }: { api: (path: string, options?: RequestInit) => Promise<any>; businessId: string; branchId: string; onOpenSupport: () => void }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
+  const [messages, setMessages] = useState<AiMessage[]>([]);
   const [notice, setNotice] = useState("");
   const [listening, setListening] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [escalationSuggested, setEscalationSuggested] = useState(false);
+  const [ticketCreated, setTicketCreated] = useState(false);
   const recognitionRef = useState<{ current: any }>({ current: null })[0];
 
   function startVoiceInput() {
@@ -258,38 +262,96 @@ function AiSupportWidget() {
   function stopVoiceInput() {
     recognitionRef.current?.stop?.();
     setListening(false);
-    setNotice("");
   }
 
-  function submitQuestion(e: FormEvent) {
+  async function submitQuestion(e: FormEvent) {
     e.preventDefault();
-    if (!draft.trim()) return;
-    setNotice("AI replies are not connected yet. For now, please use the Support section to contact our team.");
+    const question = draft.trim();
+    if (!question || sending) return;
+    setMessages(current => [...current, { role: "user", text: question }]);
     setDraft("");
+    setNotice("");
+    setSending(true);
+    setEscalationSuggested(false);
+    setTicketCreated(false);
     stopVoiceInput();
+    try {
+      const result = await api("/api/ai-support/chat", {
+        method: "POST",
+        body: JSON.stringify({ question, business_id: businessId, branch_id: branchId || null })
+      });
+      setMessages(current => [...current, { role: "assistant", text: result.reply || "I couldn't prepare an answer from the available records." }]);
+      setEscalationSuggested(!!result.escalationSuggested);
+      if (result.contextScope) setNotice("Checked: " + result.contextScope + ".");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "AI Support is temporarily unavailable.";
+      setMessages(current => [...current, { role: "assistant", text: message + " I can help send this to Human Support so the team can investigate." }]);
+      setEscalationSuggested(true);
+      setNotice("Human Support is available if this needs technical investigation.");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function createTicket() {
+    if (!businessId || ticketCreated) return;
+    const lastUser = [...messages].reverse().find(message => message.role === "user")?.text || "Customer requested assistance.";
+    const lastAssistant = [...messages].reverse().find(message => message.role === "assistant")?.text || "";
+    setSending(true);
+    setNotice("Creating your support ticket…");
+    try {
+      const result = await api("/api/support/conversations", {
+        method: "POST",
+        body: JSON.stringify({
+          subject: ("AI Support: " + lastUser).slice(0, 115),
+          message: ("Customer request:\n" + lastUser + (lastAssistant ? "\n\nAI Support response / diagnostic notes:\n" + lastAssistant : "") + "\n\nSubmitted from AI Support for Human Support investigation.").slice(0, 4900),
+          business_id: businessId
+        })
+      });
+      setTicketCreated(true);
+      setEscalationSuggested(false);
+      setNotice("Support ticket created successfully. Ticket reference: " + result.conversation.id);
+      setMessages(current => [...current, { role: "assistant", text: "Your support request has been sent to the MicroBiz Support team. You can continue the conversation in the Support section." }]);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "The support ticket could not be created. Please open the Support section.");
+    } finally {
+      setSending(false);
+    }
   }
 
   return <div className="ai-support-widget">
-    {open && <section className="ai-support-panel" aria-label="Support chat">
+    {open && <section className="ai-support-panel" aria-label="AI Support chat">
       <header className="ai-support-header">
-        <div className="ai-support-avatar"><span>?</span></div>
-        <div><strong>Help & Support</strong><small>MicroBiz Manager</small></div>
+        <div className="ai-support-avatar"><span>AI</span></div>
+        <div><strong>AI Business Support</strong><small>Investigations · Help · Troubleshooting</small></div>
         <button className="ai-support-close" aria-label="Close support chat" onClick={() => setOpen(false)}>×</button>
       </header>
       <div className="ai-support-body">
-        <div className="ai-support-greeting">Hi! What can I help you with?</div>
-        <p className="ai-support-hint">Ask a question about using your business workspace.</p>
+        {messages.length === 0 && <>
+          <div className="ai-support-greeting">Hi! I can investigate your business records, calculate totals, answer questions about all workspace modules, and help report technical problems.</div>
+          <p className="ai-support-hint">I only access data from your selected business and branch.</p>
+        </>}
+        <div className="ai-support-transcript">
+          {messages.map((message, index) => <div key={index} className={"ai-support-message " + message.role}>{message.text}</div>)}
+          {sending && <div className="ai-support-message assistant">Checking your question and available records…</div>}
+        </div>
+        {escalationSuggested && !ticketCreated && <div className="ai-support-escalate">
+          <strong>Would you like Human Support to investigate?</strong>
+          <p>I'll send your question and the troubleshooting details as a support ticket.</p>
+          <button type="button" className="primary-button" disabled={sending || !businessId} onClick={createTicket}>Create support ticket</button>
+        </div>}
+        {ticketCreated && <button type="button" className="text-button ai-support-open-ticket" onClick={onOpenSupport}>Open Support inbox</button>}
         {notice && <div className="ai-support-notice" role="status">{notice}</div>}
       </div>
       <form className="ai-support-input" onSubmit={submitQuestion}>
-        <input value={draft} onChange={e => setDraft(e.target.value)} placeholder="Type your question…" aria-label="Your question" />
+        <input value={draft} onChange={e => setDraft(e.target.value)} placeholder="Ask about totals, stock, sales…" aria-label="Your question" />
         <button type="button" className={listening ? "voice-button listening" : "voice-button"} onClick={listening ? stopVoiceInput : startVoiceInput} aria-label={listening ? "Stop voice input" : "Use microphone"} title={listening ? "Stop voice input" : "Use microphone"}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3Z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v4m-4 0h8"/></svg>
         </button>
-        <button type="submit" className="ai-support-send" disabled={!draft.trim()} aria-label="Send question">➤</button>
+        <button type="submit" className="ai-support-send" disabled={!draft.trim() || sending} aria-label="Send question">➤</button>
       </form>
     </section>}
-    <button className="ai-support-launcher" onClick={() => setOpen(value => !value)} aria-label={open ? "Close help chat" : "Open help chat"} title="Help & Support">
+    <button className="ai-support-launcher" onClick={() => setOpen(value => !value)} aria-label={open ? "Close help chat" : "Open AI Support"} title="AI Business Support">
       {open ? <span>×</span> : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 10h8M8 14h5"/></svg>}
     </button>
   </div>;
