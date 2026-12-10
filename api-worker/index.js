@@ -354,6 +354,70 @@ async function handle(request, env, ctx, url, origin) {
   }
 
 
+  // AI Support: authenticated, read-only investigation of the current owner's business data.
+  if (path === "/api/ai-support/chat" && method === "POST") {
+    const data = await body(request);
+    const question = String(data.question || "").trim().slice(0, 2000);
+    const businessId = String(data.business_id || "");
+    const branchId = data.branch_id ? String(data.branch_id) : "";
+    if (!question) throw new Error("Please enter a question.");
+    await requireBusiness(env, ctx.ownerId, businessId);
+    if (branchId) await requireBranch(env, businessId, branchId);
+    if (!env.AI || typeof env.AI.run !== "function") {
+      return json({ error: "AI Support is not configured yet. You can create a Human Support ticket instead.", escalationSuggested: true, configurationRequired: true }, 503, origin);
+    }
+    const branchFilter = branchId ? " AND branch_id = ?" : "";
+    const bindBusinessBranch = (sql) => branchId
+      ? env.DB.prepare(sql).bind(businessId, branchId)
+      : env.DB.prepare(sql).bind(businessId);
+    const [products, branches, salesAll, salesMonth, expensesAll, expensesMonth, stock, recentSales, recentExpenses] = await Promise.all([
+      env.DB.prepare("SELECT COUNT(*) AS count FROM products WHERE business_id = ?").bind(businessId).first(),
+      env.DB.prepare("SELECT COUNT(*) AS count FROM branches WHERE business_id = ? AND is_active = 1").bind(businessId).first(),
+      bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(total),0) AS total FROM sales WHERE business_id = ? AND status = 'completed'" + branchFilter).first(),
+      bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(total),0) AS total FROM sales WHERE business_id = ? AND status = 'completed' AND date(created_at) >= date('now','start of month','localtime')" + branchFilter).first(),
+      bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(amount),0) AS total FROM expenses WHERE business_id = ?" + branchFilter).first(),
+      bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(amount),0) AS total FROM expenses WHERE business_id = ? AND date(expense_date) >= date('now','start of month','localtime')" + branchFilter).first(),
+      branchId
+        ? env.DB.prepare("SELECT COUNT(*) AS product_count, COALESCE(SUM(quantity),0) AS units, SUM(CASE WHEN quantity <= 5 THEN 1 ELSE 0 END) AS low_stock FROM branch_stock WHERE branch_id = ?").bind(branchId).first()
+        : env.DB.prepare("SELECT COUNT(*) AS product_count, COALESCE(SUM(quantity),0) AS units, SUM(CASE WHEN quantity <= 5 THEN 1 ELSE 0 END) AS low_stock FROM branch_stock WHERE branch_id IN (SELECT id FROM branches WHERE business_id = ? AND is_active = 1)").bind(businessId).first(),
+      bindBusinessBranch("SELECT receipt_number, total, payment_method, created_at FROM sales WHERE business_id = ? AND status = 'completed'" + branchFilter + " ORDER BY created_at DESC LIMIT 20").all(),
+      bindBusinessBranch("SELECT category, description, amount, expense_date FROM expenses WHERE business_id = ?" + branchFilter + " ORDER BY expense_date DESC LIMIT 20").all()
+    ]);
+    const context = {
+      scope: branchId ? "selected branch" : "all active branches",
+      currentDate: new Date().toISOString().slice(0, 10),
+      products: { total: Number(products?.count || 0) },
+      activeBranches: Number(branches?.count || 0),
+      sales: {
+        allTime: { transactions: Number(salesAll?.count || 0), total: Number(salesAll?.total || 0) },
+        monthToDate: { transactions: Number(salesMonth?.count || 0), total: Number(salesMonth?.total || 0) },
+        recent: recentSales.results || []
+      },
+      expenses: {
+        allTime: { records: Number(expensesAll?.count || 0), total: Number(expensesAll?.total || 0) },
+        monthToDate: { records: Number(expensesMonth?.count || 0), total: Number(expensesMonth?.total || 0) },
+        recent: recentExpenses.results || []
+      },
+      inventory: {
+        productRows: Number(stock?.product_count || 0),
+        totalUnits: Number(stock?.units || 0),
+        lowStockRows: Number(stock?.low_stock || 0)
+      }
+    };
+    const issuePattern = /\b(error|bug|crash|crashing|not working|doesn't work|does not work|can't|cannot|unable to|failed|failure|keeps loading|stuck|blank screen|won't save|cannot save)\b/i;
+    const escalationSuggested = issuePattern.test(question);
+    const systemPrompt = "You are MicroBiz Manager AI Support. Help the signed-in business owner understand the app and investigate their business using only the supplied verified context. You cover Dashboard, Products, Inventory, Sales, Expenses, Reports, Branches, and Support. Answer calculations using exact supplied numbers; show the basis and scope. Never invent records, totals, causes, or features. If the context does not contain enough information, say exactly what is missing and ask one useful follow-up. The data is read-only: never claim to have changed anything. For app errors, failed actions, crashes, or suspected bugs, give at most a brief safe troubleshooting suggestion and clearly recommend contacting Human Support. Do not expose internal IDs, tokens, or private customer details. Use clear professional English.";
+    const userPrompt = "Customer question: " + question + "\n\nVerified business context (JSON):\n" + JSON.stringify(context);
+    const aiResult = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
+      messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }],
+      max_tokens: 550,
+      temperature: 0.2
+    });
+    const reply = typeof aiResult?.response === "string" ? aiResult.response.trim() : "";
+    if (!reply) throw new Error("AI Support could not prepare an answer. Please try again or contact Human Support.");
+    return json({ reply, escalationSuggested, contextScope: context.scope }, 200, origin);
+  }
+
   // Support chat: access is enforced on the server using the configured Clerk user ID.
   const admin = !!env.ADMIN_CLERK_USER_ID && ctx.clerkId === env.ADMIN_CLERK_USER_ID;
   if (path === "/api/support/admin-check" && method === "GET") {
