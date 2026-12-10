@@ -32,7 +32,7 @@ function App() {
     <small className="auth-footnote">Secure account access powered by Clerk.</small>
   </div></div>;
 
-  return <><div className="auth-session-bar"><span>Signed in as <strong>{user?.fullName || user?.primaryEmailAddress?.emailAddress || "Owner"}</strong></span><span className="api-status">{apiStatus}</span><UserButton /></div><Workspace getToken={getToken} onApiStatus={setApiStatus} /></>;
+  return <><div className="auth-session-bar"><span>Signed in as <strong>{user?.fullName || user?.primaryEmailAddress?.emailAddress || "Owner"}</strong></span><span className="api-status">{apiStatus}</span><UserButton /></div><Workspace getToken={getToken} onApiStatus={setApiStatus} /><AiSupportWidget /></>;
 }
 
 function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string | null>; onApiStatus: (value: string) => void }) {
@@ -219,6 +219,81 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
   </div>;
 }
 
+
+
+function AiSupportWidget() {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [notice, setNotice] = useState("");
+  const [listening, setListening] = useState(false);
+  const recognitionRef = useState<{ current: any }>({ current: null })[0];
+
+  function startVoiceInput() {
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setNotice("Voice input is not supported in this browser. You can type your question instead.");
+      return;
+    }
+    try {
+      const recognition = new SpeechRecognition();
+      recognition.lang = navigator.language || "en-US";
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      recognitionRef.current = recognition;
+      recognition.onstart = () => { setListening(true); setNotice("Listening…"); };
+      recognition.onresult = (event: any) => {
+        const spoken = event.results?.[0]?.[0]?.transcript || "";
+        setDraft(current => current ? current + " " + spoken : spoken);
+        setNotice("Voice input added. Review your message before sending.");
+      };
+      recognition.onerror = () => setNotice("Microphone input was unavailable. Please check browser permission.");
+      recognition.onend = () => setListening(false);
+      recognition.start();
+    } catch {
+      setListening(false);
+      setNotice("Could not start the microphone. Please check browser permission.");
+    }
+  }
+
+  function stopVoiceInput() {
+    recognitionRef.current?.stop?.();
+    setListening(false);
+    setNotice("");
+  }
+
+  function submitQuestion(e: FormEvent) {
+    e.preventDefault();
+    if (!draft.trim()) return;
+    setNotice("AI replies are not connected yet. For now, please use the Support section to contact our team.");
+    setDraft("");
+    stopVoiceInput();
+  }
+
+  return <div className="ai-support-widget">
+    {open && <section className="ai-support-panel" aria-label="Support chat">
+      <header className="ai-support-header">
+        <div className="ai-support-avatar"><span>?</span></div>
+        <div><strong>Help & Support</strong><small>MicroBiz Manager</small></div>
+        <button className="ai-support-close" aria-label="Close support chat" onClick={() => setOpen(false)}>×</button>
+      </header>
+      <div className="ai-support-body">
+        <div className="ai-support-greeting">Hi! What can I help you with?</div>
+        <p className="ai-support-hint">Ask a question about using your business workspace.</p>
+        {notice && <div className="ai-support-notice" role="status">{notice}</div>}
+      </div>
+      <form className="ai-support-input" onSubmit={submitQuestion}>
+        <input value={draft} onChange={e => setDraft(e.target.value)} placeholder="Type your question…" aria-label="Your question" />
+        <button type="button" className={listening ? "voice-button listening" : "voice-button"} onClick={listening ? stopVoiceInput : startVoiceInput} aria-label={listening ? "Stop voice input" : "Use microphone"} title={listening ? "Stop voice input" : "Use microphone"}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3Z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v4m-4 0h8"/></svg>
+        </button>
+        <button type="submit" className="ai-support-send" disabled={!draft.trim()} aria-label="Send question">➤</button>
+      </form>
+    </section>}
+    <button className="ai-support-launcher" onClick={() => setOpen(value => !value)} aria-label={open ? "Close help chat" : "Open help chat"} title="Help & Support">
+      {open ? <span>×</span> : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 10h8M8 14h5"/></svg>}
+    </button>
+  </div>;
+}
 
 type SupportConversation = { id: string; subject: string; status: string; owner_email?: string; last_message_at: string };
 type SupportMessage = { id: string; sender_type: string; message: string; created_at: string };
