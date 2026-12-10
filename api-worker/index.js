@@ -337,10 +337,17 @@ async function handle(request, env, ctx, url, origin) {
     const expenseSql = `SELECT COALESCE(SUM(amount),0) AS total FROM expenses WHERE business_id = ? AND date(expense_date) = date('now','localtime')${branchId ? " AND branch_id = ?" : ""}`;
     const productSql = "SELECT COUNT(*) AS total FROM products WHERE business_id = ?";
     const stockSql = `SELECT COUNT(*) AS total FROM products p LEFT JOIN branch_stock bs ON bs.product_id = p.id ${branchId ? "AND bs.branch_id = ?" : ""} WHERE p.business_id = ? AND COALESCE(bs.quantity, 0) <= 5`;
-    const bindBusinessThenBranch = (sql) => branchId ? env.DB.prepare(sql).bind(businessId, branchId) : env.DB.prepare(sql).bind(businessId);\n    const bindStock = (sql) => branchId ? env.DB.prepare(sql).bind(branchId, businessId) : env.DB.prepare(sql).bind(businessId);
+    const bindBusinessThenBranch = (sql) => branchId
+      ? env.DB.prepare(sql).bind(businessId, branchId)
+      : env.DB.prepare(sql).bind(businessId);
+    const bindStock = (sql) => branchId
+      ? env.DB.prepare(sql).bind(branchId, businessId)
+      : env.DB.prepare(sql).bind(businessId);
     const [sales, expenses, products, lowStock] = await Promise.all([
-      bind(salesSql).first(), bind(expenseSql).first(),
-      env.DB.prepare(productSql).bind(businessId).first(), bind(stockSql).first()
+      bindBusinessThenBranch(salesSql).first(),
+      bindBusinessThenBranch(expenseSql).first(),
+      env.DB.prepare(productSql).bind(businessId).first(),
+      bindStock(stockSql).first()
     ]);
     return json({ today_sales: Number(sales?.total || 0), sales_count: Number(sales?.count || 0), today_expenses: Number(expenses?.total || 0), estimated_profit: Number(sales?.total || 0) - Number(expenses?.total || 0), product_count: Number(products?.total || 0), low_stock_count: Number(lowStock?.total || 0) }, 200, origin);
   }
