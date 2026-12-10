@@ -276,18 +276,23 @@ function AiSupportWidget({ api, businessId, branchId, onOpenSupport }: { api: (p
     setTicketCreated(false);
     stopVoiceInput();
     try {
+      const history = messages.slice(-10).map(message => ({
+        role: message.role,
+        content: message.text
+      }));
       const result = await api("/api/ai-support/chat", {
         method: "POST",
-        body: JSON.stringify({ question, business_id: businessId, branch_id: branchId || null })
+        body: JSON.stringify({ question, history, business_id: businessId, branch_id: branchId || null })
       });
+      if (result.error) throw new Error(result.error);
       setMessages(current => [...current, { role: "assistant", text: result.reply || "I couldn't prepare an answer from the available records." }]);
       setEscalationSuggested(!!result.escalationSuggested);
       if (result.contextScope) setNotice("Checked: " + result.contextScope + ".");
     } catch (error) {
       const message = error instanceof Error ? error.message : "AI Support is temporarily unavailable.";
-      setMessages(current => [...current, { role: "assistant", text: message + " I can help send this to Human Support so the team can investigate." }]);
-      setEscalationSuggested(true);
-      setNotice("Human Support is available if this needs technical investigation.");
+      setMessages(current => [...current, { role: "assistant", text: message }]);
+      setEscalationSuggested(false);
+      setNotice("Please try your question again. Human Support is available if the issue continues.");
     } finally {
       setSending(false);
     }
