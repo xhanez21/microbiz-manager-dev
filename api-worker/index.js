@@ -370,8 +370,9 @@ async function handle(request, env, ctx, url, origin) {
     const bindBusinessBranch = (sql) => branchId
       ? env.DB.prepare(sql).bind(businessId, branchId)
       : env.DB.prepare(sql).bind(businessId);
-    const [products, branches, salesAll, salesMonth, salesToday, expensesAll, expensesMonth, expensesToday, stock, recentSales, recentExpenses] = await Promise.all([
+    const [products, productDetails, branches, salesAll, salesMonth, salesToday, expensesAll, expensesMonth, expensesToday, stock, recentSales, recentExpenses] = await Promise.all([
       env.DB.prepare("SELECT COUNT(*) AS count FROM products WHERE business_id = ?").bind(businessId).first(),
+      env.DB.prepare("SELECT name, sku, price, cost FROM products WHERE business_id = ? ORDER BY name LIMIT 50").bind(businessId).all(),
       env.DB.prepare("SELECT COUNT(*) AS count FROM branches WHERE business_id = ? AND is_active = 1").bind(businessId).first(),
       bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(total),0) AS total FROM sales WHERE business_id = ? AND status = 'completed'" + branchFilter).first(),
       bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(total),0) AS total FROM sales WHERE business_id = ? AND status = 'completed' AND date(created_at) >= date('now','start of month','localtime')" + branchFilter).first(),
@@ -388,7 +389,15 @@ async function handle(request, env, ctx, url, origin) {
     const context = {
       scope: branchId ? "selected branch" : "all active branches",
       currentDate: new Date().toISOString().slice(0, 10),
-      products: { total: Number(products?.count || 0) },
+      products: {
+        total: Number(products?.count || 0),
+        items: (productDetails.results || []).map(product => ({
+          name: product.name,
+          sku: product.sku,
+          price: Number(product.price || 0),
+          cost: Number(product.cost || 0)
+        }))
+      },
       activeBranches: Number(branches?.count || 0),
       sales: {
         allTime: { transactions: Number(salesAll?.count || 0), total: Number(salesAll?.total || 0) },
@@ -429,7 +438,7 @@ async function handle(request, env, ctx, url, origin) {
       .filter(item => item && (item.role === "user" || item.role === "assistant") && typeof item.content === "string")
       .slice(-10)
       .map(item => ({ role: item.role, content: item.content.slice(0, 1500) })) : [];
-    const userPrompt = "Current customer question: " + question + "\n\nVerified business context (JSON):\n" + JSON.stringify(context);
+    const userPrompt = "Current customer question: " + question + "\n\nVerified business context (JSON):\n" + JSON.stringify(context) + "\n\nProduct items are business-wide and include up to 50 registered products. Use their names, SKUs, prices, and costs to answer product-detail questions. If the requested product is not in the supplied items, say it was not included in the available product list.";
     let aiResult;
     try {
       aiResult = await env.AI.run("@cf/google/gemma-4-26b-a4b-it", {
