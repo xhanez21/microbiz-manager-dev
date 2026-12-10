@@ -544,7 +544,7 @@ async function handle(request, env, ctx, url, origin) {
         AND s.branch_id = b.id
         AND s.status = 'completed'
         AND s.created_at >= datetime('now','-14 days')
-      WHERE p.business_id = ?${branchFilter}
+      WHERE p.business_id = ? AND NOT EXISTS (SELECT 1 FROM archived_products ap WHERE ap.product_id = p.id)${branchFilter}
       GROUP BY p.id, b.id
       ORDER BY p.name, b.name
     `;
