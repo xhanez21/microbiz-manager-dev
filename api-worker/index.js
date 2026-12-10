@@ -370,13 +370,15 @@ async function handle(request, env, ctx, url, origin) {
     const bindBusinessBranch = (sql) => branchId
       ? env.DB.prepare(sql).bind(businessId, branchId)
       : env.DB.prepare(sql).bind(businessId);
-    const [products, branches, salesAll, salesMonth, expensesAll, expensesMonth, stock, recentSales, recentExpenses] = await Promise.all([
+    const [products, branches, salesAll, salesMonth, salesToday, expensesAll, expensesMonth, expensesToday, stock, recentSales, recentExpenses] = await Promise.all([
       env.DB.prepare("SELECT COUNT(*) AS count FROM products WHERE business_id = ?").bind(businessId).first(),
       env.DB.prepare("SELECT COUNT(*) AS count FROM branches WHERE business_id = ? AND is_active = 1").bind(businessId).first(),
       bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(total),0) AS total FROM sales WHERE business_id = ? AND status = 'completed'" + branchFilter).first(),
       bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(total),0) AS total FROM sales WHERE business_id = ? AND status = 'completed' AND date(created_at) >= date('now','start of month','localtime')" + branchFilter).first(),
+      bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(total),0) AS total FROM sales WHERE business_id = ? AND status = 'completed' AND date(created_at) = date('now','localtime')" + branchFilter).first(),
       bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(amount),0) AS total FROM expenses WHERE business_id = ?" + branchFilter).first(),
       bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(amount),0) AS total FROM expenses WHERE business_id = ? AND date(expense_date) >= date('now','start of month','localtime')" + branchFilter).first(),
+      bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(amount),0) AS total FROM expenses WHERE business_id = ? AND date(expense_date) = date('now','localtime')" + branchFilter).first(),
       branchId
         ? env.DB.prepare("SELECT COUNT(*) AS product_count, COALESCE(SUM(quantity),0) AS units, SUM(CASE WHEN quantity <= 5 THEN 1 ELSE 0 END) AS low_stock FROM branch_stock WHERE branch_id = ?").bind(branchId).first()
         : env.DB.prepare("SELECT COUNT(*) AS product_count, COALESCE(SUM(quantity),0) AS units, SUM(CASE WHEN quantity <= 5 THEN 1 ELSE 0 END) AS low_stock FROM branch_stock WHERE branch_id IN (SELECT id FROM branches WHERE business_id = ? AND is_active = 1)").bind(businessId).first(),
@@ -391,11 +393,13 @@ async function handle(request, env, ctx, url, origin) {
       sales: {
         allTime: { transactions: Number(salesAll?.count || 0), total: Number(salesAll?.total || 0) },
         monthToDate: { transactions: Number(salesMonth?.count || 0), total: Number(salesMonth?.total || 0) },
+        today: { transactions: Number(salesToday?.count || 0), total: Number(salesToday?.total || 0) },
         recent: recentSales.results || []
       },
       expenses: {
         allTime: { records: Number(expensesAll?.count || 0), total: Number(expensesAll?.total || 0) },
         monthToDate: { records: Number(expensesMonth?.count || 0), total: Number(expensesMonth?.total || 0) },
+        today: { records: Number(expensesToday?.count || 0), total: Number(expensesToday?.total || 0) },
         recent: recentExpenses.results || []
       },
       inventory: {
