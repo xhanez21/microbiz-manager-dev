@@ -423,18 +423,18 @@ async function handle(request, env, ctx, url, origin) {
       "BRANCHES: A business can have multiple locations. Inventory is branch-specific. When a branch is selected, branch-scoped figures should be described as that branch only; when no branch is selected, the supplied context covers all active branches.",
       "HUMAN SUPPORT: The Support module creates a conversation with the MicroBiz Support team. AI Support should answer ordinary product and usage questions first. Recommend Human Support for genuine bugs, failed actions, security/account issues, or questions the supplied information cannot resolve.",
       "LIMITATIONS: Do not claim features not described in this knowledge base or verified business context. Do not invent data, causes, records, permissions, or completed actions. AI Support is read-only. If historical detail is not included in the supplied context, say so and ask a focused follow-up."
-    ].join("\\n");
+    ].join("\n");
     const systemPrompt = "You are MicroBiz Manager AI Support, the first line of help for the MicroBiz Manager application. Use the product knowledge base and verified business context supplied with each request. Answer ordinary how-to and business questions directly; do not push users to Human Support by default. Escalate only when the user reports an actual error, bug, crash, failed action, security/account issue, or when available information cannot resolve the request. Explain calculations with their numbers, period, and branch/business scope. Never invent records, totals, causes, or features. If data is missing, state what is missing. You are strictly read-only: never claim to create, edit, delete, adjust, or fix anything. Never expose internal IDs, tokens, or private customer details. Use concise, clear professional English.";
     const history = Array.isArray(data.history) ? data.history
       .filter(item => item && (item.role === "user" || item.role === "assistant") && typeof item.content === "string")
       .slice(-10)
       .map(item => ({ role: item.role, content: item.content.slice(0, 1500) })) : [];
-    const userPrompt = "Current customer question: " + question + "\\n\\nVerified business context (JSON):\\n" + JSON.stringify(context);
+    const userPrompt = "Current customer question: " + question + "\n\nVerified business context (JSON):\n" + JSON.stringify(context);
     let aiResult;
     try {
       aiResult = await env.AI.run("@cf/google/gemma-4-26b-a4b-it", {
         messages: [
-          { role: "system", content: systemPrompt + "\\n\\nMICROBIZ MANAGER KNOWLEDGE BASE:\\n" + knowledgeBase },
+          { role: "system", content: systemPrompt + "\n\nMICROBIZ MANAGER KNOWLEDGE BASE:\n" + knowledgeBase },
           ...history,
           { role: "user", content: userPrompt }
         ],
