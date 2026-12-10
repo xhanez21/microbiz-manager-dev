@@ -273,6 +273,11 @@ async function handle(request, env, ctx, url, origin) {
       subtotal += lineTotal;
       preparedItems.push({ productId, name: product.name, quantity, unitPrice, unitCost: Number(product.cost || 0), lineTotal, before: available });
     }
+    if (data.customer_id) {
+      const customer = await env.DB.prepare("SELECT id FROM customers WHERE id = ? AND business_id = ?")
+        .bind(String(data.customer_id), businessId).first();
+      if (!customer) throw new Error("Customer not found in this business");
+    }
     const discount = number(data.discount ?? 0, "Discount");
     if (discount > subtotal) throw new Error("Discount cannot exceed subtotal");
     const tax = number(data.tax ?? 0, "Tax");
@@ -331,8 +336,8 @@ async function handle(request, env, ctx, url, origin) {
     const salesSql = `SELECT COALESCE(SUM(total),0) AS total, COUNT(*) AS count FROM sales WHERE business_id = ? AND status = 'completed' AND date(created_at) = date('now','localtime')${branchId ? " AND branch_id = ?" : ""}`;
     const expenseSql = `SELECT COALESCE(SUM(amount),0) AS total FROM expenses WHERE business_id = ? AND date(expense_date) = date('now','localtime')${branchId ? " AND branch_id = ?" : ""}`;
     const productSql = "SELECT COUNT(*) AS total FROM products WHERE business_id = ?";
-    const stockSql = `SELECT COUNT(*) AS total FROM branch_stock bs JOIN products p ON p.id = bs.product_id WHERE p.business_id = ? AND bs.quantity <= 5${branchId ? " AND bs.branch_id = ?" : ""}`;
-    const bind = (sql) => branchId ? env.DB.prepare(sql).bind(businessId, branchId) : env.DB.prepare(sql).bind(businessId);
+    const stockSql = `SELECT COUNT(*) AS total FROM products p LEFT JOIN branch_stock bs ON bs.product_id = p.id ${branchId ? "AND bs.branch_id = ?" : ""} WHERE p.business_id = ? AND COALESCE(bs.quantity, 0) <= 5`;
+    const bind = (sql) => branchId ? env.DB.prepare(sql).bind(branchId, businessId) : env.DB.prepare(sql).bind(businessId);
     const [sales, expenses, products, lowStock] = await Promise.all([
       bind(salesSql).first<any>(), bind(expenseSql).first<any>(),
       env.DB.prepare(productSql).bind(businessId).first<any>(), bind(stockSql).first<any>()
