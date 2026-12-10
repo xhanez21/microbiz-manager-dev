@@ -61,7 +61,7 @@ function json(data, status = 200, origin = "") {
 function corsHeaders(origin) {
   return {
     "Access-Control-Allow-Origin": ALLOWED_PARTIES.includes(origin) ? origin : "",
-    "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin"
@@ -479,6 +479,13 @@ async function handle(request, env, ctx, url, origin) {
       if (!["open", "pending", "closed"].includes(status)) throw new Error("Invalid support status");
       await env.DB.prepare("UPDATE support_conversations SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(status, conversationId).run();
       return json({ updated: true }, 200, origin);
+    }
+    if (!subroute && method === "DELETE") {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM support_messages WHERE conversation_id = ?").bind(conversationId),
+        env.DB.prepare("DELETE FROM support_conversations WHERE id = ?").bind(conversationId)
+      ]);
+      return json({ deleted: true }, 200, origin);
     }
   }
 
