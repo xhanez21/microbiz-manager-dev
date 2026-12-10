@@ -231,7 +231,6 @@ function SupportView({api,businessId}:{api:(path:string,options?:RequestInit)=>P
   const [draft,setDraft] = useState("");
   const [loading,setLoading] = useState(true);
   const [error,setError] = useState("");
-  const [status,setStatus] = useState("");
   const loadList = useCallback(async () => {
     const [adminData,list] = await Promise.all([api("/api/support/admin-check"),api("/api/support/conversations")]);
     setIsAdmin(!!adminData.is_admin);
