@@ -7,6 +7,7 @@ const ISSUER = "https://expert-eft-293.clerk.accounts.dev";
 const JWKS_URL = ISSUER + "/.well-known/jwks.json";
 const ALLOWED_PARTIES = [
   "https://microbiz-manager-dev.xhanez21.workers.dev",
+  "https://feature-core-business-modules-microbiz-manager-dev.xhanez21.workers.dev",
   "https://microbiz-manager.xhanez21.workers.dev"
 ];
 let jwksCache = null;
