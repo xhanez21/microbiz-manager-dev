@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { SignInButton, SignUpButton, UserButton, useAuth, useUser } from "@clerk/react";
 import "./App.css";
 
@@ -129,7 +129,7 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
     finally { setBusy(false); }
   }
 
-  async function createBusiness(e: React.FormEvent) {
+  async function createBusiness(e: FormEvent) {
     e.preventDefault();
     await run(async () => {
       const result = await api("/api/businesses", { method: "POST", body: JSON.stringify({ name: businessName, branch_name: branchName }) });
@@ -137,28 +137,28 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
       setBusinessName("");
     }, "Your business workspace is ready.");
   }
-  async function createProduct(e: React.FormEvent) {
+  async function createProduct(e: FormEvent) {
     e.preventDefault();
     await run(async () => {
       await api("/api/products", { method: "POST", body: JSON.stringify({ business_id: businessId, ...productForm, price: Number(productForm.price), cost: Number(productForm.cost || 0) }) });
       setProductForm({ name: "", sku: "", price: "", cost: "" }); await refresh();
     }, "Product saved.");
   }
-  async function adjustStock(e: React.FormEvent) {
+  async function adjustStock(e: FormEvent) {
     e.preventDefault();
     await run(async () => {
       await api("/api/inventory/adjust", { method: "POST", body: JSON.stringify({ business_id: businessId, branch_id: branchId, ...stockForm, quantity_change: Number(stockForm.quantity_change), movement_type: Number(stockForm.quantity_change) > 0 ? "stock_in" : "stock_out" }) });
       setStockForm({ product_id: "", quantity_change: "", notes: "" }); await refresh();
     }, "Inventory updated.");
   }
-  async function recordSale(e: React.FormEvent) {
+  async function recordSale(e: FormEvent) {
     e.preventDefault();
     await run(async () => {
       await api("/api/sales", { method: "POST", body: JSON.stringify({ business_id: businessId, branch_id: branchId, payment_method: saleForm.payment_method, items: [{ product_id: saleForm.product_id, quantity: Number(saleForm.quantity) }] }) });
       setSaleForm({ product_id: "", quantity: "1", payment_method: "cash" }); await refresh();
     }, "Sale recorded and stock deducted.");
   }
-  async function recordExpense(e: React.FormEvent) {
+  async function recordExpense(e: FormEvent) {
     e.preventDefault();
     await run(async () => {
       await api("/api/expenses", { method: "POST", body: JSON.stringify({ business_id: businessId, branch_id: branchId, ...expenseForm, amount: Number(expenseForm.amount) }) });
