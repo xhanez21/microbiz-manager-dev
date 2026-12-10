@@ -415,7 +415,8 @@ async function handle(request, env, ctx, url, origin) {
     });
     const reply = typeof aiResult?.response === "string" ? aiResult.response.trim() : "";
     if (!reply) throw new Error("AI Support could not prepare an answer. Please try again or contact Human Support.");
-    return json({ reply, escalationSuggested, contextScope: context.scope }, 200, origin);
+    const needsHumanReview = escalationSuggested || /contact human support|support team should investigate|technical issue|application error|suspected bug/i.test(reply);
+    return json({ reply, escalationSuggested: needsHumanReview, contextScope: context.scope }, 200, origin);
   }
 
   // Support chat: access is enforced on the server using the configured Clerk user ID.
