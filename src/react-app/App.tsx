@@ -1,98 +1,230 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { SignInButton, SignUpButton, UserButton, useAuth, useUser } from "@clerk/react";
 import "./App.css";
 
+type Business = { id: string; name: string };
+type Branch = { id: string; name: string; address?: string | null; is_active?: number };
+type Product = { id: string; name: string; sku?: string | null; price: number; cost: number };
+type StockItem = Product & { product_id: string; quantity: number };
+type Sale = { id: string; receipt_number: string; total: number; payment_method: string; created_at: string; branch_name?: string };
+type Expense = { id: string; category: string; description: string; amount: number; expense_date: string };
+type DashboardData = { today_sales: number; sales_count: number; today_expenses: number; estimated_profit: number; product_count: number; low_stock_count: number };
+type Module = "Dashboard" | "Products" | "Inventory" | "Sales" | "Expenses" | "Reports" | "Branches";
 
-export default function App() {
+const API_URL = (import.meta.env.VITE_API_URL || "https://microbiz-manager-dev-api.xhanez21.workers.dev").replace(/\/$/, "");
+const nav: Module[] = ["Dashboard", "Products", "Inventory", "Sales", "Expenses", "Reports", "Branches"];
+
+function money(value: number) {
+  return new Intl.NumberFormat(undefined, { style: "currency", currency: "PHP" }).format(Number(value || 0));
+}
+
+function App() {
   const { isLoaded, isSignedIn, getToken } = useAuth();
   const { user, isLoaded: userLoaded } = useUser();
   const [apiStatus, setApiStatus] = useState("Waiting for sign-in");
 
-  useEffect(() => {
-    if (!isLoaded || !isSignedIn) {
-      setApiStatus("Sign in to connect");
-      return;
-    }
-    let cancelled = false;
-    async function verifyApi() {
-      try {
-        const token = await getToken();
-        if (!token) throw new Error("No session token returned");
-        const apiUrl = import.meta.env.VITE_API_URL || "https://microbiz-manager-dev-api.xhanez21.workers.dev";
-        const response = await fetch(`${apiUrl}/api/me`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || `API returned ${response.status}`);
-        if (!cancelled) setApiStatus("Connected · owner verified");
-      } catch (error) {
-        if (!cancelled) setApiStatus(error instanceof Error ? error.message : "API connection failed");
-      }
-    }
-    verifyApi();
-    return () => { cancelled = true; };
-  }, [isLoaded, isSignedIn, getToken]);
+  if (!isLoaded || !userLoaded) return <div className="auth-screen"><div className="auth-card"><div className="brand-mark">M</div><h1>MicroBiz Manager</h1><p>Loading secure sign-in…</p></div></div>;
+  if (!isSignedIn) return <div className="auth-screen"><div className="auth-card">
+    <div className="brand-mark auth-mark">M</div><p className="eyebrow">BUSINESS MANAGEMENT WORKSPACE</p>
+    <h1>Welcome to MicroBiz</h1><p className="auth-copy">Sign in to manage your business workspace.</p>
+    <SignInButton mode="modal"><button className="auth-primary">Sign in</button></SignInButton>
+    <SignUpButton mode="modal"><button className="auth-secondary">Create owner account</button></SignUpButton>
+    <small className="auth-footnote">Secure account access powered by Clerk.</small>
+  </div></div>;
 
-  if (!isLoaded || !userLoaded) {
-    return <div className="auth-screen"><div className="auth-card"><div className="brand-mark">M</div><h1>MicroBiz Manager</h1><p>Loading secure sign-in…</p></div></div>;
-  }
-
-  if (!isSignedIn) {
-    return <div className="auth-screen"><div className="auth-card">
-      <div className="brand-mark auth-mark">M</div><p className="eyebrow">SARI-SARI STORE EDITION</p>
-      <h1>Welcome to MicroBiz</h1><p className="auth-copy">Sign in to manage your business workspace.</p>
-      <SignInButton mode="modal"><button className="auth-primary">Sign in</button></SignInButton>
-      <SignUpButton mode="modal"><button className="auth-secondary">Create owner account</button></SignUpButton>
-      <small className="auth-footnote">Secure account access powered by Clerk.</small>
-    </div></div>;
-  }
-
-  return <><div className="auth-session-bar"><span>Signed in as <strong>{user?.fullName || user?.primaryEmailAddress?.emailAddress || "Owner"}</strong></span><span className="api-status">{apiStatus}</span><UserButton /></div><Dashboard /></>;
+  return <><div className="auth-session-bar"><span>Signed in as <strong>{user?.fullName || user?.primaryEmailAddress?.emailAddress || "Owner"}</strong></span><span className="api-status">{apiStatus}</span><UserButton /></div><Workspace getToken={getToken} onApiStatus={setApiStatus} /></>;
 }
 
-const nav = ["Dashboard","Products","Inventory","Sales","Expenses","Orders","Delivery","Customers","Reports","Settings"];
-const icons = ["▦","▤","▥","₱","↗","▣","➤","♙","▥","⚙"];
+function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string | null>; onApiStatus: (value: string) => void }) {
+  const [businesses, setBusinesses] = useState<Business[]>([]);
+  const [businessId, setBusinessId] = useState("");
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [branchId, setBranchId] = useState("");
+  const [active, setActive] = useState<Module>("Dashboard");
+  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [inventory, setInventory] = useState<StockItem[]>([]);
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [businessName, setBusinessName] = useState("");
+  const [branchName, setBranchName] = useState("Main Branch");
+  const [productForm, setProductForm] = useState({ name: "", sku: "", price: "", cost: "" });
+  const [stockForm, setStockForm] = useState({ product_id: "", quantity_change: "", notes: "" });
+  const [saleForm, setSaleForm] = useState({ product_id: "", quantity: "1", payment_method: "cash" });
+  const [expenseForm, setExpenseForm] = useState({ category: "Operating", description: "", amount: "", payment_method: "cash" });
 
-function Dashboard() {
-  const [active, setActive] = useState("Dashboard");
-  const [branch, setBranch] = useState("Main Branch");
-  const dashboard = active === "Dashboard";
+  const api = useCallback(async (path: string, options: RequestInit = {}) => {
+    const token = await getToken();
+    if (!token) throw new Error("Your sign-in session has expired. Please sign in again.");
+    const response = await fetch(API_URL + path, {
+      ...options,
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...(options.headers || {}) }
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+    return data;
+  }, [getToken]);
+
+  const refresh = useCallback(async (selectedBusiness = businessId, selectedBranch = branchId) => {
+    if (!selectedBusiness) return;
+    const [dash, productData, branchData, saleData, expenseData] = await Promise.all([
+      api(`/api/dashboard?business_id=${encodeURIComponent(selectedBusiness)}${selectedBranch ? `&branch_id=${encodeURIComponent(selectedBranch)}` : ""}`),
+      api(`/api/products?business_id=${encodeURIComponent(selectedBusiness)}`),
+      api(`/api/branches?business_id=${encodeURIComponent(selectedBusiness)}`),
+      api(`/api/sales?business_id=${encodeURIComponent(selectedBusiness)}`),
+      api(`/api/expenses?business_id=${encodeURIComponent(selectedBusiness)}`)
+    ]);
+    setDashboard(dash);
+    setProducts(productData.products || []);
+    setBranches(branchData.branches || []);
+    setSales(saleData.sales || []);
+    setExpenses(expenseData.expenses || []);
+    const chosen = (branchData.branches || []).find((b: Branch) => b.id === selectedBranch) || (branchData.branches || [])[0];
+    if (chosen && chosen.id !== branchId) setBranchId(chosen.id);
+    if (chosen) {
+      const stockData = await api(`/api/inventory?business_id=${encodeURIComponent(selectedBusiness)}&branch_id=${encodeURIComponent(chosen.id)}`);
+      setInventory(stockData.inventory || []);
+    } else setInventory([]);
+  }, [api, businessId, branchId]);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const data = await api("/api/businesses");
+        if (!alive) return;
+        const list = data.businesses || [];
+        setBusinesses(list);
+        if (list.length) setBusinessId(list[0].id);
+        onApiStatus("Connected · owner verified");
+      } catch (e) {
+        if (alive) {
+          setError(e instanceof Error ? e.message : "API connection failed");
+          onApiStatus("API connection failed");
+        }
+      } finally { if (alive) setLoading(false); }
+    })();
+    return () => { alive = false; };
+  }, [api, onApiStatus]);
+
+  useEffect(() => {
+    if (!businessId) return;
+    let alive = true;
+    setLoading(true);
+    refresh(businessId, branchId).catch(e => { if (alive) setError(e instanceof Error ? e.message : "Could not load business data"); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [businessId, branchId, refresh]);
+
+  const selectedBranch = useMemo(() => branches.find(b => b.id === branchId), [branches, branchId]);
+
+  async function run(action: () => Promise<void>, success: string) {
+    setBusy(true); setError(""); setNotice("");
+    try { await action(); setNotice(success); }
+    catch (e) { setError(e instanceof Error ? e.message : "Something went wrong"); }
+    finally { setBusy(false); }
+  }
+
+  async function createBusiness(e: React.FormEvent) {
+    e.preventDefault();
+    await run(async () => {
+      const result = await api("/api/businesses", { method: "POST", body: JSON.stringify({ name: businessName, branch_name: branchName }) });
+      setBusinesses([result.business]); setBusinessId(result.business.id); setBranchId(result.branch.id);
+      setBusinessName("");
+    }, "Your business workspace is ready.");
+  }
+  async function createProduct(e: React.FormEvent) {
+    e.preventDefault();
+    await run(async () => {
+      await api("/api/products", { method: "POST", body: JSON.stringify({ business_id: businessId, ...productForm, price: Number(productForm.price), cost: Number(productForm.cost || 0) }) });
+      setProductForm({ name: "", sku: "", price: "", cost: "" }); await refresh();
+    }, "Product saved.");
+  }
+  async function adjustStock(e: React.FormEvent) {
+    e.preventDefault();
+    await run(async () => {
+      await api("/api/inventory/adjust", { method: "POST", body: JSON.stringify({ business_id: businessId, branch_id: branchId, ...stockForm, quantity_change: Number(stockForm.quantity_change), movement_type: Number(stockForm.quantity_change) > 0 ? "stock_in" : "stock_out" }) });
+      setStockForm({ product_id: "", quantity_change: "", notes: "" }); await refresh();
+    }, "Inventory updated.");
+  }
+  async function recordSale(e: React.FormEvent) {
+    e.preventDefault();
+    await run(async () => {
+      await api("/api/sales", { method: "POST", body: JSON.stringify({ business_id: businessId, branch_id: branchId, payment_method: saleForm.payment_method, items: [{ product_id: saleForm.product_id, quantity: Number(saleForm.quantity) }] }) });
+      setSaleForm({ product_id: "", quantity: "1", payment_method: "cash" }); await refresh();
+    }, "Sale recorded and stock deducted.");
+  }
+  async function recordExpense(e: React.FormEvent) {
+    e.preventDefault();
+    await run(async () => {
+      await api("/api/expenses", { method: "POST", body: JSON.stringify({ business_id: businessId, branch_id: branchId, ...expenseForm, amount: Number(expenseForm.amount) }) });
+      setExpenseForm({ category: "Operating", description: "", amount: "", payment_method: "cash" }); await refresh();
+    }, "Expense saved.");
+  }
+
+  if (loading && !businesses.length) return <div className="loading-screen">Connecting to your secure business workspace…</div>;
+  if (!businesses.length) return <div className="onboarding-wrap"><form className="onboarding-card" onSubmit={createBusiness}>
+    <div className="brand-mark">M</div><p className="eyebrow">GET STARTED</p><h1>Create your business workspace</h1><p className="muted">Your records will be stored securely in your own business workspace.</p>
+    <label>Business name<input required value={businessName} onChange={e => setBusinessName(e.target.value)} placeholder="e.g. Northside General Store" /></label>
+    <label>First branch name<input required value={branchName} onChange={e => setBranchName(e.target.value)} /></label>
+    {error && <div className="alert error">{error}</div>}<button className="primary-button full" disabled={busy}>{busy ? "Creating…" : "Create workspace"}</button>
+  </form></div>;
 
   return <div className="app-shell">
-    <aside className="sidebar">
-      <div className="brand"><div className="brand-mark">M</div><div><strong>MicroBiz</strong><span>MANAGER</span></div></div>
-      <div className="nav-label">WORKSPACE</div>
-      <nav>{nav.map((item,i)=><button key={item} className={`nav-item ${active===item?"active":""}`} onClick={()=>setActive(item)}><span className="nav-icon">{icons[i]}</span>{item}{item==="Orders"&&<span className="nav-count">3</span>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="store-avatar">MB</div><div className="store-info"><strong>My Business</strong><span>Owner workspace</span></div><span className="online-dot"/></div>
+    <aside className="sidebar"><div className="brand"><div className="brand-mark">M</div><div><strong>MicroBiz</strong><span>MANAGER</span></div></div>
+      <div className="nav-label">WORKSPACE</div><nav>{nav.map((item, i) => <button key={item} className={`nav-item ${active === item ? "active" : ""}`} onClick={() => setActive(item)}><span className="nav-icon">{["▦","▤","▥","↗","＋","▧","⌂"][i]}</span>{item}</button>)}</nav>
+      <div className="sidebar-bottom"><div className="store-avatar">MB</div><div className="store-info"><strong>{businesses.find(b => b.id === businessId)?.name || "My Business"}</strong><span>Owner workspace</span></div><span className="online-dot" /></div>
     </aside>
-    <main className="main-area">
-      <header className="topbar"><div className="mobile-brand"><div className="brand-mark">M</div><strong>MicroBiz</strong></div><div className="breadcrumb">Workspace <span>/</span> {active}</div><div className="topbar-right"><select value={branch} onChange={e=>setBranch(e.target.value)} aria-label="Select branch"><option>Main Branch</option><option>Branch 2 (Preview)</option></select><div className="profile-circle">O</div></div></header>
-      <div className="page-content">
-        <div className="preview-notice"><span className="notice-dot"/> DEVELOPMENT PREVIEW · SAMPLE DATA ONLY</div>
-        <section className="page-heading"><div><p className="eyebrow">YOUR BUSINESS AT A GLANCE</p><h1>{active}</h1><p className="subheading">{dashboard?"Here's what's happening with your store today.":`${active} management will be connected to your business data in the next stages.`}</p></div>{dashboard&&<button className="primary-button" onClick={()=>setActive("Sales")}>+ Record a Sale</button>}</section>
-        {dashboard ? <>
-          <div className="stats-grid">
-            <Stat label="Today's Sales" value="₱4,850.00" note="Sample preview amount" icon="₱" tone="green"/>
-            <Stat label="Expenses" value="₱1,250.00" note="Sample preview amount" icon="↗" tone="orange"/>
-            <Stat label="Estimated Profit" value="₱980.00" note="Illustrative only" icon="₱" tone="blue"/>
-            <Stat label="Products" value="128" note="Sample product count" icon="▤" tone="purple"/>
-          </div>
-          <div className="content-grid">
-            <section className="panel"><div className="panel-heading"><div><h2>Sales Overview</h2><p>Your store's sales activity</p></div><span className="period-tag">This week</span></div><div className="chart-placeholder"><div className="chart-bars">{[38,62,45,78,55,90,68].map((h,i)=><div className="bar-column" key={i}><div className="bar" style={{height:`${h}%`}}/><span>{["Mon","Tue","Wed","Thu","Fri","Sat","Sun"][i]}</span></div>)}</div><p className="chart-caption">Illustrative chart · not actual records</p></div></section>
-            <section className="panel"><div className="panel-heading"><div><h2>Inventory Alerts</h2><p>Items that need attention</p></div><span className="alert-count">2 items</span></div>
-              <div className="inventory-row"><div className="product-symbol">🥫</div><div className="product-details"><strong>Canned Sardines</strong><span>Remaining stock</span></div><span className="stock-low">4 left</span></div>
-              <div className="inventory-row"><div className="product-symbol">🥤</div><div className="product-details"><strong>Soft Drinks 1L</strong><span>Remaining stock</span></div><span className="stock-low">3 left</span></div>
-              <button className="text-button" onClick={()=>setActive("Inventory")}>View inventory →</button>
-            </section>
-          </div>
-          <section className="panel activity-panel"><div className="panel-heading"><div><h2>Recent Activity</h2><p>Latest transactions · sample only</p></div><button className="text-button" onClick={()=>setActive("Sales")}>View all →</button></div><div className="table-wrap"><table><thead><tr><th>TRANSACTION</th><th>TYPE</th><th>DATE</th><th>AMOUNT</th><th>STATUS</th></tr></thead><tbody><tr><td>Sale #0001</td><td>Sales</td><td>Today</td><td>₱850.00</td><td><span className="status-paid">Sample</span></td></tr><tr><td>Expense #0001</td><td>Expense</td><td>Today</td><td>₱250.00</td><td><span className="status-paid">Sample</span></td></tr><tr><td>Sale #0002</td><td>Sales</td><td>Yesterday</td><td>₱1,200.00</td><td><span className="status-paid">Sample</span></td></tr></tbody></table></div></section>
-        </> : <section className="panel module-placeholder"><div className="module-icon">▦</div><h2>{active} module</h2><p>This section is included in the MicroBiz Manager plan. Its forms, records, and actions will be connected in the next development stages.</p><span className="coming-soon">UNDER DEVELOPMENT</span><button className="primary-button" onClick={()=>setActive("Dashboard")}>Back to Dashboard</button></section>}
-        <footer>MicroBiz Manager · Sari-Sari Store Edition · Development Preview</footer>
-      </div>
-    </main>
+    <main className="main-area"><header className="topbar"><div className="mobile-brand"><div className="brand-mark">M</div><strong>MicroBiz</strong></div><div className="breadcrumb">Workspace <span>/</span> {active}</div><div className="topbar-right">
+      <select aria-label="Select business" value={businessId} onChange={e => { setBusinessId(e.target.value); setBranchId(""); }}><option value="">Select business</option>{businesses.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+      <select aria-label="Select branch" value={branchId} onChange={e => setBranchId(e.target.value)}><option value="">All branches</option>{branches.filter(b => b.is_active !== 0).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+    </div></header>
+    <div className="page-content">
+      <div className="live-notice"><span className="notice-dot" /> LIVE BUSINESS DATA</div>
+      <section className="page-heading"><div><p className="eyebrow">BUSINESS MANAGEMENT</p><h1>{active}</h1><p className="subheading">{selectedBranch ? `Managing ${selectedBranch.name}` : "Your business overview across branches."}</p></div>{active === "Products" && <button className="primary-button" onClick={() => document.getElementById("product-name")?.focus()}>+ Add product</button>}</section>
+      {error && <div className="alert error">{error}</div>}{notice && <div className="alert success">{notice}</div>}
+      {loading && <div className="inline-loading">Refreshing records…</div>}
+      {active === "Dashboard" && <DashboardView data={dashboard} sales={sales.slice(0,5)} onNavigate={setActive} />}
+      {active === "Products" && <section className="module-grid"><div className="panel"><PanelTitle title="Add a product" subtitle="Create a product in your business catalog."/><form className="stack-form" onSubmit={createProduct}>
+        <label>Product name<input id="product-name" required value={productForm.name} onChange={e=>setProductForm({...productForm,name:e.target.value})} placeholder="Product name"/></label>
+        <label>SKU (optional)<input value={productForm.sku} onChange={e=>setProductForm({...productForm,sku:e.target.value})} placeholder="Barcode or SKU"/></label>
+        <div className="form-row"><label>Selling price<input type="number" min="0" step="0.01" required value={productForm.price} onChange={e=>setProductForm({...productForm,price:e.target.value})}/></label><label>Unit cost<input type="number" min="0" step="0.01" value={productForm.cost} onChange={e=>setProductForm({...productForm,cost:e.target.value})}/></label></div><button className="primary-button" disabled={busy}>Save product</button>
+      </form></div><div className="panel"><PanelTitle title="Product catalog" subtitle={`${products.length} products`}/><DataTable headers={["PRODUCT","SKU","PRICE","COST"]} rows={products.map(p=>[p.name,p.sku || "—",money(p.price),money(p.cost)])} empty="No products yet. Add your first product." /></div></section>}
+      {active === "Inventory" && <section className="module-grid"><div className="panel"><PanelTitle title="Adjust stock" subtitle="Add stock or record a stock reduction for the selected branch."/><form className="stack-form" onSubmit={adjustStock}>
+        <label>Product<select required value={stockForm.product_id} onChange={e=>setStockForm({...stockForm,product_id:e.target.value})}><option value="">Select product</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        <label>Quantity change<input type="number" step="0.01" required value={stockForm.quantity_change} onChange={e=>setStockForm({...stockForm,quantity_change:e.target.value})} placeholder="Use a positive number to add, negative to remove"/></label>
+        <label>Note (optional)<input value={stockForm.notes} onChange={e=>setStockForm({...stockForm,notes:e.target.value})}/></label><button className="primary-button" disabled={busy || !branchId}>Update stock</button>{!branchId&&<small className="form-hint">Select a branch first.</small>}
+      </form></div><div className="panel"><PanelTitle title="Current inventory" subtitle={selectedBranch?.name || "Select a branch to view stock"}/><DataTable headers={["PRODUCT","SKU","ON HAND","SELLING PRICE"]} rows={inventory.map(p=>[p.name,p.sku||"—",String(p.quantity),money(p.price)])} empty="No inventory records yet. Add products and adjust stock." /></div></section>}
+      {active === "Sales" && <section className="module-grid"><div className="panel"><PanelTitle title="Record a sale" subtitle="Choose a product and quantity. Stock is deducted automatically."/><form className="stack-form" onSubmit={recordSale}>
+        <label>Product<select required value={saleForm.product_id} onChange={e=>setSaleForm({...saleForm,product_id:e.target.value})}><option value="">Select product</option>{inventory.filter(p=>p.quantity>0).map(p=><option key={p.id} value={p.product_id}>{p.name} · {p.quantity} available · {money(p.price)}</option>)}</select></label>
+        <label>Quantity<input type="number" min="0.01" step="0.01" required value={saleForm.quantity} onChange={e=>setSaleForm({...saleForm,quantity:e.target.value})}/></label>
+        <label>Payment method<select value={saleForm.payment_method} onChange={e=>setSaleForm({...saleForm,payment_method:e.target.value})}><option value="cash">Cash</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option><option value="e_wallet">E-wallet</option></select></label>
+        <button className="primary-button" disabled={busy || !branchId}>Complete sale</button>{!branchId&&<small className="form-hint">Select a branch first.</small>}
+      </form></div><div className="panel"><PanelTitle title="Recent sales" subtitle="Latest completed transactions"/><DataTable headers={["RECEIPT","BRANCH","DATE","TOTAL"]} rows={sales.map(s=>[s.receipt_number,s.branch_name||"—",new Date(s.created_at).toLocaleString(),money(s.total)])} empty="No sales recorded yet."/></div></section>}
+      {active === "Expenses" && <section className="module-grid"><div className="panel"><PanelTitle title="Record an expense" subtitle="Track business spending by category."/><form className="stack-form" onSubmit={recordExpense}>
+        <label>Category<select value={expenseForm.category} onChange={e=>setExpenseForm({...expenseForm,category:e.target.value})}><option>Operating</option><option>Supplies</option><option>Utilities</option><option>Rent</option><option>Transport</option><option>Payroll</option><option>Other</option></select></label>
+        <label>Description<input required value={expenseForm.description} onChange={e=>setExpenseForm({...expenseForm,description:e.target.value})} placeholder="What was this expense for?"/></label>
+        <label>Amount<input type="number" min="0.01" step="0.01" required value={expenseForm.amount} onChange={e=>setExpenseForm({...expenseForm,amount:e.target.value})}/></label>
+        <label>Payment method<select value={expenseForm.payment_method} onChange={e=>setExpenseForm({...expenseForm,payment_method:e.target.value})}><option value="cash">Cash</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option><option value="e_wallet">E-wallet</option></select></label><button className="primary-button" disabled={busy}>Save expense</button>
+      </form></div><div className="panel"><PanelTitle title="Expense history" subtitle={`${expenses.length} recorded expenses`}/><DataTable headers={["DESCRIPTION","CATEGORY","DATE","AMOUNT"]} rows={expenses.map(x=>[x.description,x.category,new Date(x.expense_date).toLocaleDateString(),money(x.amount)])} empty="No expenses recorded yet."/></div></section>}
+      {active === "Reports" && <section className="panel"><PanelTitle title="Business summary" subtitle="Current totals from saved records."/><div className="stats-grid"><Stat label="Sales today" value={money(dashboard?.today_sales||0)} note={`${dashboard?.sales_count||0} transactions`} tone="green"/><Stat label="Expenses today" value={money(dashboard?.today_expenses||0)} note="Saved expenses" tone="orange"/><Stat label="Estimated net today" value={money(dashboard?.estimated_profit||0)} note="Sales less expenses" tone="blue"/><Stat label="Low-stock items" value={String(dashboard?.low_stock_count||0)} note="At or below 5 units" tone="purple"/></div></section>}
+      {active === "Branches" && <section className="panel"><PanelTitle title="Your branches" subtitle="Branch records currently connected to your business."/><DataTable headers={["BRANCH","ADDRESS","STATUS"]} rows={branches.map(b=>[b.name,b.address||"—",b.is_active===0?"Inactive":"Active"])} empty="No branches found."/></section>}
+      <footer>MicroBiz Manager · Development Workspace · Your records are saved to your business database.</footer>
+    </div></main>
   </div>;
 }
 
-function Stat({label,value,note,icon,tone}:{label:string;value:string;note:string;icon:string;tone:string}) {
-  return <div className="stat-card"><div className="stat-top"><span>{label}</span><span className={`stat-icon ${tone}`}>{icon}</span></div><strong>{value}</strong><small>{note}</small></div>;
+function PanelTitle({title,subtitle}:{title:string;subtitle:string}) { return <div className="panel-heading"><div><h2>{title}</h2><p>{subtitle}</p></div></div>; }
+function Stat({label,value,note,tone}:{label:string;value:string;note:string;tone:string}) { return <div className="stat-card"><div className="stat-top"><span>{label}</span><span className={`stat-icon ${tone}`}>{tone==="green"?"↗":tone==="orange"?"−":tone==="blue"?"₱":"▤"}</span></div><strong>{value}</strong><small>{note}</small></div>; }
+function DataTable({headers,rows,empty}:{headers:string[];rows:string[][];empty:string}) { return <div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.length?rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{cell}</td>)}</tr>):<tr><td colSpan={headers.length} className="empty-cell">{empty}</td></tr>}</tbody></table></div>; }
+function DashboardView({data,sales,onNavigate}:{data:DashboardData|null;sales:Sale[];onNavigate:(m:Module)=>void}) {
+  return <><div className="stats-grid"><Stat label="Today's sales" value={money(data?.today_sales||0)} note={`${data?.sales_count||0} completed transactions`} tone="green"/><Stat label="Today's expenses" value={money(data?.today_expenses||0)} note="Recorded expenses" tone="orange"/><Stat label="Estimated profit" value={money(data?.estimated_profit||0)} note="Sales less expenses" tone="blue"/><Stat label="Products" value={String(data?.product_count||0)} note={`${data?.low_stock_count||0} low-stock items`} tone="purple"/></div>
+    <div className="content-grid"><section className="panel"><PanelTitle title="Business performance" subtitle="Live totals from your saved transactions"/><div className="summary-lines"><div><span>Sales today</span><strong>{money(data?.today_sales||0)}</strong></div><div><span>Expenses today</span><strong>{money(data?.today_expenses||0)}</strong></div><div><span>Estimated profit today</span><strong>{money(data?.estimated_profit||0)}</strong></div></div></section><section className="panel"><PanelTitle title="Quick actions" subtitle="Go straight to a task"/><div className="quick-actions"><button onClick={()=>onNavigate("Products")}>＋ Add product</button><button onClick={()=>onNavigate("Inventory")}>▥ Adjust stock</button><button onClick={()=>onNavigate("Sales")}>↗ Record a sale</button><button onClick={()=>onNavigate("Expenses")}>− Record expense</button></div></section></div>
+    <section className="panel activity-panel"><div className="panel-heading"><div><h2>Recent sales</h2><p>Latest saved transactions</p></div><button className="text-button" onClick={()=>onNavigate("Sales")}>View all →</button></div><DataTable headers={["RECEIPT","BRANCH","DATE","TOTAL"]} rows={sales.map(s=>[s.receipt_number,s.branch_name||"—",new Date(s.created_at).toLocaleString(),money(s.total)])} empty="Your sales will appear here after the first transaction."/></section>
+  </>;
 }
+export default App;
