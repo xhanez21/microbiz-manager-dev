@@ -316,6 +316,8 @@ async function handle(request, env, ctx, url, origin) {
     const productId = String(data.product_id || "");
     await requireBusiness(env, ctx.ownerId, businessId);
     await requireBranch(env, businessId, branchId);
+    const product = await env.DB.prepare("SELECT id FROM products WHERE id = ? AND business_id = ?").bind(productId, businessId).first();
+    if (!product) throw new Error("Product not found.");
     const stock = await env.DB.prepare("SELECT quantity FROM branch_stock WHERE branch_id = ? AND product_id = ?")
       .bind(branchId, productId).first();
     const before = Number(stock?.quantity || 0);
