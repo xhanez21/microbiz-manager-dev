@@ -5,9 +5,10 @@ This folder contains the source for the separate `microbiz-manager-dev-api` Clou
 ## Before deploying
 
 1. Open Cloudflare Dashboard → Workers & Pages → D1 → `microbiz-manager-dev-db` → Console.
-2. Open `migrations/0003_support_chat.sql` from this branch in GitHub and copy the complete SQL into the D1 Console.
-3. Run the migration once. It uses `CREATE TABLE IF NOT EXISTS` and does not drop or reset existing data.
-4. Confirm `support_conversations` and `support_messages` appear in the table list.
+2. If you have not already applied it, run `migrations/0003_support_chat.sql` once.
+3. Open `migrations/0004_safe_cleanup_and_voids.sql` from this branch and copy the complete SQL into the D1 Console.
+4. Run migration 0004 once. It uses `CREATE TABLE IF NOT EXISTS` and does not drop or reset existing business records.
+5. Confirm `archived_products`, `business_owner_pins`, `sale_voids`, and `expense_voids` appear in the table list.
 
 ## Deploy the API Worker
 
@@ -28,6 +29,12 @@ Do not change the Clerk keys or share any secret keys. The API source includes t
 - `GET, POST /api/branches`
 - `GET, POST /api/products`
 - `PATCH /api/products/:id`
+- `POST /api/products/:id/archive`
+- `GET /api/security/owner-pin/status`
+- `PUT /api/security/owner-pin` (sets or changes a hashed owner PIN)
+- `POST /api/inventory/clear` (records a stock-clear movement; does not delete history)
+- `POST /api/sales/:id/void` (requires owner PIN and restores sold stock once)
+- `POST /api/expenses/:id/void` (preserves the expense record and excludes it from active totals)
 - `GET /api/inventory`
 - `POST /api/inventory/adjust`
 - `GET, POST /api/sales`
