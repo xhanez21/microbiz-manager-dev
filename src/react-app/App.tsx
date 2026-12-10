@@ -1,10 +1,59 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { SignInButton, SignUpButton, UserButton, useAuth, useUser } from "@clerk/react";
 import "./App.css";
+
+
+export default function App() {
+  const { isLoaded, isSignedIn, getToken } = useAuth();
+  const { user, isLoaded: userLoaded } = useUser();
+  const [apiStatus, setApiStatus] = useState("Waiting for sign-in");
+
+  useEffect(() => {
+    if (!isLoaded || !isSignedIn) {
+      setApiStatus("Sign in to connect");
+      return;
+    }
+    let cancelled = false;
+    async function verifyApi() {
+      try {
+        const token = await getToken();
+        if (!token) throw new Error("No session token returned");
+        const apiUrl = import.meta.env.VITE_API_URL || "https://microbiz-manager-dev-api.xhanez21.workers.dev";
+        const response = await fetch(`${apiUrl}/api/me`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || `API returned ${response.status}`);
+        if (!cancelled) setApiStatus("Connected · owner verified");
+      } catch (error) {
+        if (!cancelled) setApiStatus(error instanceof Error ? error.message : "API connection failed");
+      }
+    }
+    verifyApi();
+    return () => { cancelled = true; };
+  }, [isLoaded, isSignedIn, getToken]);
+
+  if (!isLoaded || !userLoaded) {
+    return <div className="auth-screen"><div className="auth-card"><div className="brand-mark">M</div><h1>MicroBiz Manager</h1><p>Loading secure sign-in…</p></div></div>;
+  }
+
+  if (!isSignedIn) {
+    return <div className="auth-screen"><div className="auth-card">
+      <div className="brand-mark auth-mark">M</div><p className="eyebrow">SARI-SARI STORE EDITION</p>
+      <h1>Welcome to MicroBiz</h1><p className="auth-copy">Sign in to manage your business workspace.</p>
+      <SignInButton mode="modal"><button className="auth-primary">Sign in</button></SignInButton>
+      <SignUpButton mode="modal"><button className="auth-secondary">Create owner account</button></SignUpButton>
+      <small className="auth-footnote">Secure account access powered by Clerk.</small>
+    </div></div>;
+  }
+
+  return <><div className="auth-session-bar"><span>Signed in as <strong>{user?.fullName || user?.primaryEmailAddress?.emailAddress || "Owner"}</strong></span><span className="api-status">{apiStatus}</span><UserButton /></div><Dashboard /></>;
+}
 
 const nav = ["Dashboard","Products","Inventory","Sales","Expenses","Orders","Delivery","Customers","Reports","Settings"];
 const icons = ["▦","▤","▥","₱","↗","▣","➤","♙","▥","⚙"];
 
-export default function App() {
+function Dashboard() {
   const [active, setActive] = useState("Dashboard");
   const [branch, setBranch] = useState("Main Branch");
   const dashboard = active === "Dashboard";
