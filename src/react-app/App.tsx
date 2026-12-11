@@ -313,7 +313,6 @@ function CameraCodeScanner({ onDetected, onClose }: { onDetected: (code: string)
     return () => {
       stopped = true;
       controls?.stop();
-      reader.reset();
     };
   }, [videoRef]);
 
