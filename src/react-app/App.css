@@ -306,17 +306,17 @@ body { background: #f1f3f2; }
 .theme-dark .notification-button { background:#29372e; color:#e7eee9; border-color:#46564b; }
 .theme-dark footer { color:#a8b7ad; }
 
-/* Neutral gray theme */
-.theme-gray .main-area,.theme-gray .page-content { background:#e4e6e5; color:#303633; }
-.theme-gray .page-content::before { opacity:.42; filter:grayscale(1); }
-.theme-gray .topbar { background:#f0f1f0; border-color:#d1d5d2; }
-.theme-gray .page-heading { background:rgba(248,249,248,.91); border-color:#d6dad7; }
-.theme-gray .panel,.theme-gray .stat-card,.theme-gray .module-placeholder { background:rgba(249,250,249,.97); border-color:#d7dcda; }
+/* Neutral gray theme: slightly cooler and darker than Light, without feeling heavy */
+.theme-gray .main-area,.theme-gray .page-content { background:#e0e3e1; color:#303633; }
+.theme-gray .page-content::before { opacity:.36; filter:grayscale(1); }
+.theme-gray .topbar { background:#eaedeb; border-color:#cfd5d1; }
+.theme-gray .page-heading { background:rgba(245,247,246,.94); border-color:#d1d7d3; }
+.theme-gray .panel,.theme-gray .stat-card,.theme-gray .module-placeholder { background:rgba(246,247,246,.98); border-color:#d2d8d4; }
 .theme-gray .page-content h1,.theme-gray .page-content h2,.theme-gray .page-content h3,.theme-gray .page-content strong,.theme-gray .page-content label { color:#303633; }
 .theme-gray .page-content .subheading,.theme-gray .page-content .panel-heading p,.theme-gray .page-content .product-details span,.theme-gray .page-content .stat-card small { color:#59615c; }
-.theme-gray .settings-icon { background:#e3e7e4; color:#46514a; }
-.theme-gray .settings-status.ready { background:#e2e8e3; color:#3f5948; }
-.theme-gray .settings-detail-row { border-color:#e0e3e1; }
+.theme-gray .settings-icon { background:#dfe4e1; color:#46514a; }
+.theme-gray .settings-status.ready { background:#e0e6e1; color:#3f5948; }
+.theme-gray .settings-detail-row { border-color:#dce1de; }
 
 
 /* Keep the BUSINESS MANAGEMENT eyebrow legible in dark appearance */
