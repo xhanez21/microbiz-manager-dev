@@ -10,10 +10,11 @@ type Sale = { id: string; receipt_number: string; total: number; payment_method:
 type Expense = { id: string; category: string; description: string; amount: number; expense_date: string };
 type DashboardData = { today_sales: number; sales_count: number; today_expenses: number; estimated_profit: number; product_count: number; low_stock_count: number };
 type IntelligenceInsight = { type: string; severity: "urgent" | "warning"; title: string; product_id: string; product_name: string; branch_id: string; branch_name: string; current_stock: number; sold_last_7: number; sold_previous_7: number; daily_rate: number; days_cover: number | null; reason: string };
-type Module = "Dashboard" | "Products" | "Inventory" | "Sales" | "Expenses" | "Reports" | "Branches" | "Support";
+type Module = "Dashboard" | "Products" | "Inventory" | "Sales" | "Expenses" | "Reports" | "Branches" | "Support" | "Settings";
+type Theme = "light" | "dark" | "gray";
 
 const API_URL = (import.meta.env.VITE_API_URL || "https://microbiz-manager-dev-api.xhanez21.workers.dev").replace(/\/$/, "");
-const nav: Module[] = ["Dashboard", "Products", "Inventory", "Sales", "Expenses", "Reports", "Branches", "Support"];
+const nav: Module[] = ["Dashboard", "Products", "Inventory", "Sales", "Expenses", "Reports", "Branches", "Support", "Settings"];
 
 function money(value: number) {
   return new Intl.NumberFormat(undefined, { style: "currency", currency: "PHP" }).format(Number(value || 0));
@@ -42,6 +43,11 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchId, setBranchId] = useState("");
   const [active, setActive] = useState<Module>("Dashboard");
+  const [theme, setTheme] = useState<Theme>(() => {
+    const saved = window.localStorage.getItem("microbiz-theme");
+    return saved === "dark" || saved === "gray" ? saved : "light";
+  });
+  useEffect(() => { window.localStorage.setItem("microbiz-theme", theme); }, [theme]);
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [intelligence, setIntelligence] = useState<IntelligenceInsight[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -217,9 +223,9 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
     {error && <div className="alert error">{error}</div>}<button className="primary-button full" disabled={busy}>{busy ? "Creating…" : "Create workspace"}</button>
   </form></div>;
 
-  return <><div className="app-shell">
+  return <><div className={`app-shell theme-${theme}`}>
     <aside className="sidebar"><div className="brand"><div className="brand-mark">M</div><div><strong>MicroBiz</strong><span>MANAGER</span></div></div>
-      <div className="nav-label">WORKSPACE</div><nav>{nav.map((item, i) => <button key={item} className={`nav-item ${active === item ? "active" : ""}`} onClick={() => setActive(item)}><span className="nav-icon">{["▦","▤","▥","↗","＋","▧","⌂","?"][i]}</span>{item}</button>)}</nav>
+      <div className="nav-label">WORKSPACE</div><nav>{nav.map((item, i) => <button key={item} className={`nav-item ${active === item ? "active" : ""}`} onClick={() => setActive(item)}><span className="nav-icon">{["▦","▤","▥","↗","＋","▧","⌂","?","⚙"][i]}</span>{item}</button>)}</nav>
       <div className="sidebar-bottom"><div className="store-avatar">MB</div><div className="store-info"><strong>{businesses.find(b => b.id === businessId)?.name || "My Business"}</strong><span>Owner workspace</span></div><span className="online-dot" /></div>
     </aside>
     <main className="main-area"><header className="topbar"><div className="mobile-brand"><div className="brand-mark">M</div><strong>MicroBiz</strong></div><div className="breadcrumb">Workspace <span>/</span> {active}</div><div className="topbar-right">
@@ -257,6 +263,7 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
       </form></div><div className="panel"><PanelTitle title="Expense history" subtitle={`${expenses.length} recorded expenses`}/><DataTable headers={["DESCRIPTION","CATEGORY","DATE","AMOUNT"]} rows={expenses.map(x=>[x.description,x.category,new Date(x.expense_date).toLocaleDateString(),money(x.amount)])} empty="No expenses recorded yet." actionLabel="Void" onAction={i=>voidExpense(expenses[i])}/></div></section>}
       {active === "Reports" && <section className="panel"><PanelTitle title="Business summary" subtitle="Current totals from saved records."/><div className="stats-grid"><Stat label="Sales today" value={money(dashboard?.today_sales||0)} note={`${dashboard?.sales_count||0} transactions`} tone="green"/><Stat label="Expenses today" value={money(dashboard?.today_expenses||0)} note="Saved expenses" tone="orange"/><Stat label="Estimated net today" value={money(dashboard?.estimated_profit||0)} note="Sales less expenses" tone="blue"/><Stat label="Low-stock items" value={String(dashboard?.low_stock_count||0)} note="At or below 5 units" tone="purple"/></div></section>}
       {active === "Branches" && <section className="panel"><PanelTitle title="Your branches" subtitle="Branch records currently connected to your business."/><DataTable headers={["BRANCH","ADDRESS","STATUS"]} rows={branches.map(b=>[b.name,b.address||"—",b.is_active===0?"Inactive":"Active"])} empty="No branches found."/></section>}
+      {active === "Settings" && <SettingsView theme={theme} onThemeChange={setTheme} businessName={businesses.find(b => b.id === businessId)?.name || "My Business"} branchName={selectedBranch?.name || "All branches"} ownerPinConfigured={ownerPinConfigured} onConfigurePin={configureOwnerPin} />}
       {active === "Support" && <SupportView api={api} businessId={businessId} />}
       <footer>MicroBiz Manager · Development Workspace · Your records are saved to your business database.</footer>
     </div></main>
