@@ -227,7 +227,7 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
       <select aria-label="Select branch" value={branchId} onChange={e => setBranchId(e.target.value)}><option value="">All branches</option>{branches.filter(b => b.is_active !== 0).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
       <button className="notification-button" aria-label={`${intelligence.length} business intelligence alerts`} title="View business intelligence alerts" onClick={() => setActive("Dashboard")}>🔔{intelligence.length > 0 && <span>{intelligence.length}</span>}</button>
     </div></header>
-    <div className="page-content">
+    <div className={`page-content page-${active.toLowerCase()}`}>
       <div className="live-notice"><span className="notice-dot" /> LIVE BUSINESS DATA</div>
       <section className="page-heading"><div><p className="eyebrow">BUSINESS MANAGEMENT</p><h1>{active}</h1><p className="subheading">{selectedBranch ? `Managing ${selectedBranch.name}` : "Your business overview across branches."}</p></div>{active === "Products" && <button className="primary-button" onClick={() => document.getElementById("product-name")?.focus()}>+ Add product</button>}</section>
       {error && <div className="alert error">{error}</div>}{notice && <div className="alert success">{notice}</div>}
