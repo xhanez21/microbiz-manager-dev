@@ -591,7 +591,13 @@ function DataTable({headers,rows,empty,actionLabel,onAction,actionDisabled}:{hea
 function DashboardView({data,sales,insights,branchId,onNavigate}:{data:DashboardData|null;sales:Sale[];insights:IntelligenceInsight[];branchId:string;onNavigate:(m:Module)=>void}) {
   const fastSelling = insights.filter(item => item.type === "sales_spike").length;
   const stockRisks = insights.filter(item => item.type === "stockout_risk" || item.type === "low_stock").length;
+  const currentWeekKey = (() => {
+    const now = new Date();
+    const sunday = new Date(now.getFullYear(),now.getMonth(),now.getDate()-now.getDay());
+    return `${sunday.getFullYear()}-${String(sunday.getMonth()+1).padStart(2,"0")}-${String(sunday.getDate()).padStart(2,"0")}`;
+  })();
   const targetKey = "microbiz-weekly-target-" + (branchId || "all");
+  const weeklyTargetKey = "microbiz-weekly-sales-goal-" + (branchId || "all") + "-" + currentWeekKey;
   const [dailyTarget,setDailyTarget] = useState<number>(() => {
     const saved = Number(window.localStorage.getItem(targetKey));
     return [2000,4000,6000,8000,10000].includes(saved) ? saved : 2000;
@@ -600,9 +606,22 @@ function DashboardView({data,sales,insights,branchId,onNavigate}:{data:Dashboard
     const saved = Number(window.localStorage.getItem(targetKey));
     setDailyTarget([2000,4000,6000,8000,10000].includes(saved) ? saved : 2000);
   },[targetKey]);
+  const [weeklyTarget,setWeeklyTarget] = useState<number>(() => {
+    const saved = Number(window.localStorage.getItem(weeklyTargetKey));
+    return Number.isFinite(saved) && saved > 0 ? saved : dailyTarget*7;
+  });
+  useEffect(() => {
+    const saved = Number(window.localStorage.getItem(weeklyTargetKey));
+    setWeeklyTarget(Number.isFinite(saved) && saved > 0 ? saved : dailyTarget*7);
+  },[weeklyTargetKey,dailyTarget]);
   function changeTarget(value:number) {
     setDailyTarget(value);
     window.localStorage.setItem(targetKey,String(value));
+  }
+  function changeWeeklyTarget(value:number) {
+    if (!Number.isFinite(value) || value <= 0) return;
+    setWeeklyTarget(value);
+    window.localStorage.setItem(weeklyTargetKey,String(value));
   }
   const week = useMemo(() => {
     const now = new Date();
@@ -624,26 +643,26 @@ function DashboardView({data,sales,insights,branchId,onNavigate}:{data:Dashboard
     return days;
   },[sales,branchId]);
   const weeklySales = week.reduce((sum,day)=>sum+day.total,0);
-  const weeklyTarget = dailyTarget*7;
+  const weeklyGoal = weeklyTarget;
   const bestDay = week.reduce((best,day)=>day.total>best.total?day:best,week[0]);
   const todayData = week.find(day=>day.isToday)!;
-  const achieved = weeklyTarget>0 ? Math.min(100,weeklySales/weeklyTarget*100) : 0;
+  const achieved = weeklyTarget>0 ? Math.min(100,weeklySales/weeklyGoal*100) : 0;
   const chartMax = Math.max(dailyTarget,...week.map(day=>day.total),1)*1.18;
   const x = (index:number)=>52+index*96;
   const y = (value:number)=>178-(value/chartMax)*145;
   const actualPoints = week.map((day,index)=>`${x(index)},${y(day.total)}`).join(" ");
   let coachComment = "Every sale counts. Keep recording your transactions to build a clearer picture of this week's performance.";
   if (weeklySales===0) coachComment = "A new week is a fresh opportunity. Record your sales and watch your progress grow.";
-  else if (weeklySales>=weeklyTarget) coachComment = "You reached your weekly sales target. Excellent work—keep that momentum going!";
+  else if (weeklySales>=weeklyGoal) coachComment = "You reached your weekly sales target. Excellent work—keep that momentum going!";
   else if (bestDay.total>0 && bestDay.total>=dailyTarget) coachComment = `You achieved your highest sales day this week on ${bestDay.label}. Congratulations!`;
   else if (todayData.total>=dailyTarget) coachComment = "You've reached today's sales target. Great work—keep the momentum going!";
-  else if (weeklySales/weeklyTarget>=0.7) coachComment = "You're making good progress toward your weekly target. Keep going—you are getting closer!";
+  else if (weeklySales/weeklyGoal>=0.7) coachComment = "You're making good progress toward your weekly target. Keep going—you are getting closer!";
   else coachComment = "Every step forward matters. Keep serving your customers and building toward your target.";
   return <>
     <div className="stats-grid"><Stat label="Today's sales" value={money(data?.today_sales||0)} note={`${data?.sales_count||0} completed transactions`} tone="green"/><Stat label="Today's expenses" value={money(data?.today_expenses||0)} note="Recorded expenses" tone="orange"/><Stat label="Estimated profit" value={money(data?.estimated_profit||0)} note="Product costs and expenses deducted" tone="blue"/><Stat label="Products" value={String(data?.product_count||0)} note={`${data?.low_stock_count||0} low-stock items`} tone="purple"/></div>
     <section className="panel weekly-sales-panel">
-      <div className="panel-heading"><div><h2>Weekly Sales</h2><p>Sunday to Saturday · {branchId ? "Selected branch" : "All branches"}</p></div><label className="weekly-target-control">Daily target<select value={dailyTarget} onChange={event=>changeTarget(Number(event.target.value))}>{[2000,4000,6000,8000,10000].map(value=><option key={value} value={value}>{money(value)}</option>)}</select></label></div>
-      <div className="weekly-chart-summary"><div><span>Sales this week</span><strong>{money(weeklySales)}</strong></div><div><span>Weekly target</span><strong>{money(weeklyTarget)}</strong></div><div><span>Target achieved</span><strong>{Math.round(achieved)}%</strong></div></div>
+      <div className="panel-heading"><div><h2>Weekly Sales</h2><p>Sunday to Saturday · {branchId ? "Selected branch" : "All branches"}</p></div><div className="weekly-target-controls"><label className="weekly-target-control">Daily target<select value={dailyTarget} onChange={event=>changeTarget(Number(event.target.value))}>{[2000,4000,6000,8000,10000].map(value=><option key={value} value={value}>{money(value)}</option>)}</select></label><label className="weekly-target-control">Weekly target<input aria-label="Custom weekly sales target in Philippine pesos" type="number" min="1" step="100" value={weeklyTarget} onChange={event=>changeWeeklyTarget(Number(event.target.value))}/></label></div></div>
+      <div className="weekly-chart-summary"><div><span>Sales this week</span><strong>{money(weeklySales)}</strong></div><div><span>Weekly target</span><strong>{money(weeklyGoal)}</strong></div><div><span>Target achieved</span><strong>{Math.round(achieved)}%</strong></div></div>
       <div className="weekly-chart-wrap"><svg className="weekly-chart" viewBox="0 0 680 220" role="img" aria-label="Weekly sales chart from Sunday to Saturday. The current day is highlighted.">
         {[0,1,2,3].map(tick=><g key={tick}><line x1="42" x2="650" y1={33+tick*48} y2={33+tick*48} className="weekly-gridline"/><text x="35" y={37+tick*48} textAnchor="end" className="weekly-axis-label">{money(chartMax*(1-tick/3)).replace("PHP","₱").replace("₱","")}</text></g>)}
         {week.map((day,index)=>day.isToday?<rect key={day.label} x={x(index)-34} y="15" width="68" height="184" rx="9" className="weekly-today-band"/>:null)}
