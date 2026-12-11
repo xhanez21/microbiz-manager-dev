@@ -276,6 +276,8 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
 function CameraCodeScanner({ onDetected, onClose }: { onDetected: (code: string) => void; onClose: () => void }) {
   const videoRef = useState<{ current: HTMLVideoElement | null }>({ current: null })[0];
   const [scannerError, setScannerError] = useState("");
+  const onDetectedRef = useState<{ current: (code: string) => void }>({ current: onDetected })[0];
+  onDetectedRef.current = onDetected;
   useEffect(() => {
     let stream: MediaStream | null = null;
     let stopped = false;
@@ -306,7 +308,7 @@ function CameraCodeScanner({ onDetected, onClose }: { onDetected: (code: string)
           try {
             const codes = await detector.detect(videoRef.current);
             const value = codes.find((item: any) => typeof item.rawValue === "string" && item.rawValue.trim())?.rawValue;
-            if (value) { stopped = true; onDetected(value.trim()); return; }
+            if (value) { stopped = true; onDetectedRef.current(value.trim()); return; }
           } catch { /* Continue scanning; transient frame errors are harmless. */ }
           if (!stopped) timer = window.setTimeout(scan, 180);
         };
@@ -316,7 +318,7 @@ function CameraCodeScanner({ onDetected, onClose }: { onDetected: (code: string)
       }
     })();
     return () => { stopped = true; if (timer) window.clearTimeout(timer); stream?.getTracks().forEach(track => track.stop()); };
-  }, [onDetected, videoRef]);
+  }, [videoRef]);
   return <div className="camera-scanner"><div className="camera-scanner-head"><strong>Scan a product code</strong><button type="button" className="table-action" onClick={onClose}>Close</button></div>{scannerError ? <p className="form-hint">{scannerError}</p> : <><video ref={node => { videoRef.current = node; }} playsInline muted/><p className="form-hint">Center the product barcode or QR code in the camera view. Camera access requires a secure connection and permission.</p></>}</div>;
 }
 
