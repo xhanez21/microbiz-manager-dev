@@ -221,6 +221,8 @@ async function handle(request, env, ctx, url, origin) {
     const product = await env.DB.prepare("SELECT id, business_id FROM products WHERE id = ?").bind(productId).first();
     if (!product) throw new Error("Product not found.");
     await requireBusiness(env, ctx.ownerId, product.business_id);
+    const remainingStock = await env.DB.prepare("SELECT COALESCE(SUM(quantity), 0) AS quantity FROM branch_stock WHERE product_id = ?").bind(productId).first();
+    if (Number(remainingStock?.quantity || 0) > 0) throw new Error("Clear this product's stock at every branch before archiving it.");
     await env.DB.prepare("INSERT OR IGNORE INTO archived_products (product_id, business_id, archived_by, reason) VALUES (?, ?, ?, ?)")
       .bind(productId, product.business_id, ctx.ownerId, String(data.reason || "Archived by owner").slice(0, 300)).run();
     return json({ archived: true }, 200, origin);
@@ -280,7 +282,7 @@ async function handle(request, env, ctx, url, origin) {
     const productId = String(data.product_id || "");
     await requireBusiness(env, ctx.ownerId, businessId);
     await requireBranch(env, businessId, branchId);
-    const product = await env.DB.prepare("SELECT id FROM products WHERE id = ? AND business_id = ?")
+    const product = await env.DB.prepare("SELECT id FROM products WHERE id = ? AND business_id = ? AND NOT EXISTS (SELECT 1 FROM archived_products ap WHERE ap.product_id = products.id)")
       .bind(productId, businessId).first();
     if (!product) throw new Error("Product not found");
     const delta = Number(data.quantity_change);
@@ -414,7 +416,7 @@ async function handle(request, env, ctx, url, origin) {
       const productId = String(item.product_id || "");
       const quantity = number(item.quantity, "Quantity");
       if (quantity <= 0) throw new Error("Quantity must be greater than zero");
-      const product = await env.DB.prepare("SELECT id, name, price, cost FROM products WHERE id = ? AND business_id = ?")
+      const product = await env.DB.prepare("SELECT id, name, price, cost FROM products WHERE id = ? AND business_id = ? AND NOT EXISTS (SELECT 1 FROM archived_products ap WHERE ap.product_id = products.id)")
         .bind(productId, businessId).first();
       if (!product) throw new Error("A selected product was not found");
       const stock = await env.DB.prepare("SELECT quantity FROM branch_stock WHERE branch_id = ? AND product_id = ?")
