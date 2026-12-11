@@ -170,3 +170,63 @@ body { background: #f1f3f2; }
   .page-content { min-height: calc(100vh - 57px); }
   .page-content::before { background-position: center top; }
 }
+
+
+/* Readability pass: keep all foreground text clear above photo backgrounds */
+.page-content {
+  color: #172b21;
+}
+.page-content h1,
+.page-content h2,
+.page-content h3,
+.page-content strong,
+.page-content label,
+.page-content th,
+.page-content td:first-child {
+  color: #172b21;
+  font-weight: 700;
+}
+.page-content .eyebrow {
+  color: #315b43;
+  font-weight: 800;
+  text-shadow: 0 1px 0 rgba(255,255,255,.85);
+}
+.page-content .subheading,
+.page-content .breadcrumb,
+.page-content .panel-heading p,
+.page-content .product-details span,
+.page-content .stat-card small,
+.page-content .intelligence-footnote,
+.page-content .module-placeholder p {
+  color: #4d6055;
+  font-weight: 500;
+}
+.page-content .page-heading {
+  padding: 15px 17px;
+  border: 1px solid rgba(255,255,255,.82);
+  border-radius: 12px;
+  background: rgba(255,255,255,.84);
+  box-shadow: 0 3px 14px rgba(24,43,32,.07);
+}
+.page-content .preview-notice,
+.page-content .live-notice {
+  background: #fff;
+  color: #244d35;
+  border-color: #d8e5da;
+  font-weight: 800;
+}
+.page-content .panel,
+.page-content .stat-card,
+.page-content .module-placeholder {
+  background: rgba(255,255,255,.97);
+}
+.page-content .panel-heading h2,
+.page-content .intelligence-item-top strong,
+.page-content .intelligence-metrics strong {
+  color: #172b21;
+}
+.page-content .intelligence-item p,
+.page-content .intelligence-item small,
+.page-content .intelligence-empty span {
+  color: #43584b;
+}
