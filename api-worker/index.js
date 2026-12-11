@@ -672,8 +672,31 @@ async function handle(request, env, ctx, url, origin) {
         productRows: Number(stock?.product_count || 0),
         totalUnits: Number(stock?.units || 0),
         lowStockRows: Number(stock?.low_stock || 0)
-      }
+      },
+      receiptLookup
     };
+    // Exact receipt lookup is read-only and scoped to this authenticated business and selected branch.
+    const receiptMatch = question.match(/\bMB-\d{14}-[A-F0-9]{6}\b/i);
+    let receiptLookup = null;
+    if (receiptMatch) {
+      const receiptNumber = receiptMatch[0].toUpperCase();
+      const receiptSql = "SELECT s.id, s.receipt_number, s.status, s.subtotal, s.discount, s.tax, s.total, s.payment_method, s.created_at, b.name AS branch_name, sv.reason AS void_reason FROM sales s JOIN branches b ON b.id = s.branch_id LEFT JOIN sale_voids sv ON sv.sale_id = s.id WHERE s.business_id = ? AND s.receipt_number = ?" + (branchId ? " AND s.branch_id = ?" : "") + " LIMIT 1";
+      const receiptQuery = branchId
+        ? env.DB.prepare(receiptSql).bind(businessId, receiptNumber, branchId)
+        : env.DB.prepare(receiptSql).bind(businessId, receiptNumber);
+      const sale = await receiptQuery.first();
+      if (!sale) {
+        receiptLookup = { requestedReceipt: receiptNumber, found: false, note: "No matching receipt exists in the authorized business and selected branch scope." };
+      } else {
+        const items = await env.DB.prepare("SELECT item_name, quantity, unit_price, line_total FROM sale_items WHERE sale_id = ? ORDER BY rowid").bind(sale.id).all();
+        receiptLookup = {
+          requestedReceipt: receiptNumber,
+          found: true,
+          sale: { receiptNumber: sale.receipt_number, status: sale.status, branch: sale.branch_name, date: sale.created_at, paymentMethod: sale.payment_method, subtotal: Number(sale.subtotal || 0), discount: Number(sale.discount || 0), tax: Number(sale.tax || 0), total: Number(sale.total || 0), voidReason: sale.void_reason || null },
+          items: (items.results || []).map(item => ({ product: item.item_name, quantity: Number(item.quantity || 0), unitPrice: Number(item.unit_price || 0), lineTotal: Number(item.line_total || 0) }))
+        };
+      }
+    }
     const issuePattern = /\b(error|bug|crash|crashing|not working|doesn't work|does not work|can't|cannot|unable to|failed|failure|keeps loading|stuck|blank screen|won't save|cannot save)\b/i;
     const escalationSuggested = issuePattern.test(question);
 
@@ -684,13 +707,14 @@ async function handle(request, env, ctx, url, origin) {
       "PRODUCTS: Stores product name, SKU, selling price, and cost. Product records belong to a business. Adding or editing a product does not itself create stock.",
       "INVENTORY: Shows each product's on-hand quantity at the selected active branch. Stock adjustments record a movement and update branch stock. A sale also deducts sold quantities from branch stock. The current AI investigation is read-only and cannot adjust stock.",
       "SALES: A sale requires at least one product item, a valid active branch, sufficient available stock, and a valid quantity. Sale totals are subtotal minus discount plus tax. Recording a sale creates sale items and inventory movements and deducts stock. Sales summaries count records marked completed.",
+      "RECEIPTS: When an exact MB receipt code is supplied, use the read-only receipt lookup inside the authenticated business and selected branch scope. If found, use the verified status, branch, date, payment method, totals, line items, and void reason. If not found, say no matching receipt was found in the authorized scope. Never guess or search other businesses.",
       "EXPENSES: Records business spending with category, description, amount, payment method, date, optional branch, and notes. Expense totals are sums of recorded amounts; they are not automatically proof of profit or cash balance.",
       "REPORTS: Use available saved sales, expenses, and inventory information to summarize performance. Estimated profit in the dashboard is a simple sales-minus-expenses estimate, not a full accounting statement, and does not automatically include cost of goods, taxes, liabilities, or every accounting adjustment.",
       "BRANCHES: A business can have multiple locations. Inventory is branch-specific. When a branch is selected, branch-scoped figures should be described as that branch only; when no branch is selected, the supplied context covers all active branches.",
       "HUMAN SUPPORT: The Support module creates a conversation with the MicroBiz Support team. AI Support should answer ordinary product and usage questions first. Recommend Human Support for genuine bugs, failed actions, security/account issues, or questions the supplied information cannot resolve.",
       "LIMITATIONS: Do not claim features not described in this knowledge base or verified business context. Do not invent data, causes, records, permissions, or completed actions. AI Support is read-only. If historical detail is not included in the supplied context, say so and ask a focused follow-up."
     ].join("\n");
-    const systemPrompt = "You are MicroBiz Manager AI Support, the first line of help for the MicroBiz Manager application. Use the product knowledge base and verified business context supplied with each request. Answer ordinary how-to and business questions directly; do not push users to Human Support by default. Escalate only when the user reports an actual error, bug, crash, failed action, security/account issue, or when available information cannot resolve the request. Explain calculations with their numbers, period, and branch/business scope. Never invent records, totals, causes, or features. If data is missing, state what is missing. You are strictly read-only: never claim to create, edit, delete, adjust, or fix anything. Never expose internal IDs, tokens, or private customer details. Use concise, clear professional English.";
+    const systemPrompt = "You are MicroBiz Manager AI Support, the first line of help for the MicroBiz Manager application. Use the product knowledge base and verified business context supplied with each request. Answer ordinary how-to and business questions directly; do not push users to Human Support by default. Escalate only when the user reports an actual error, bug, crash, failed action, security/account issue, or when available information cannot resolve the request. Explain calculations with their numbers, period, and branch/business scope. Never invent records, totals, causes, or features. If data is missing, state what is missing. You are strictly read-only: never claim to create, edit, delete, adjust, or fix anything. Never expose internal IDs, tokens, or private customer details. For receipt investigations, rely only on the exact receipt lookup object; distinguish completed and voided receipts, calculate only from verified line items, and state when a receipt is not found. Do not infer inventory movement history from receipt data alone. Use concise, clear professional English.";
     const history = Array.isArray(data.history) ? data.history
       .filter(item => item && (item.role === "user" || item.role === "assistant") && typeof item.content === "string")
       .slice(-10)
