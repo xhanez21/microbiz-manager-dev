@@ -62,6 +62,7 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
   const [businessName, setBusinessName] = useState("");
   const [branchName, setBranchName] = useState("Main Branch");
   const [productForm, setProductForm] = useState({ name: "", sku: "", price: "", cost: "" });
+  const [scannerTarget, setScannerTarget] = useState<"product" | "sale" | null>(null);
   const [stockForm, setStockForm] = useState({ product_id: "", quantity_change: "", notes: "" });
   const [saleForm, setSaleForm] = useState({ product_id: "", quantity: "1", payment_method: "cash" });
   const [expenseForm, setExpenseForm] = useState({ category: "Operating", description: "", amount: "", payment_method: "cash" });
@@ -241,7 +242,7 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
       {active === "Dashboard" && <DashboardView data={dashboard} sales={sales.slice(0,5)} insights={intelligence} onNavigate={setActive} />}
       {active === "Products" && <section className="module-grid"><div className="panel"><PanelTitle title="Add a product" subtitle="Create a product in your business catalog."/><form className="stack-form" onSubmit={createProduct}>
         <label>Product name<input id="product-name" required value={productForm.name} onChange={e=>setProductForm({...productForm,name:e.target.value})} placeholder="Product name"/></label>
-        <label>SKU (optional)<input value={productForm.sku} onChange={e=>setProductForm({...productForm,sku:e.target.value})} placeholder="Barcode or SKU"/></label>
+        <label>Product code / Barcode<input value={productForm.sku} onChange={e=>setProductForm({...productForm,sku:e.target.value})} placeholder="Scan or enter barcode / SKU"/></label><button type="button" className="table-action" onClick={()=>setScannerTarget("product")}>▦ Scan product code with camera</button>{scannerTarget === "product" && <CameraCodeScanner onDetected={code=>{setProductForm(current=>({...current,sku:code}));setScannerTarget(null);setNotice("Product code scanned. Save the product to register it.");}} onClose={()=>setScannerTarget(null)}/>
         <div className="form-row"><label>Selling price<input type="number" min="0" step="0.01" required value={productForm.price} onChange={e=>setProductForm({...productForm,price:e.target.value})}/></label><label>Unit cost<input type="number" min="0" step="0.01" value={productForm.cost} onChange={e=>setProductForm({...productForm,cost:e.target.value})}/></label></div><button className="primary-button" disabled={busy}>Save product</button>
       </form></div><div className="panel"><PanelTitle title="Product catalog" subtitle={`${products.length} products`}/><DataTable headers={["PRODUCT","SKU","PRICE","COST"]} rows={products.map(p=>[p.name,p.sku || "—",money(p.price),money(p.cost)])} empty="No products yet. Add your first product." actionLabel="Archive" onAction={i=>archiveProduct(products[i])} /></div></section>}
       {active === "Inventory" && <section className="module-grid"><div className="panel"><PanelTitle title="Adjust stock" subtitle="Add stock or record a stock reduction for the selected branch."/><form className="stack-form" onSubmit={adjustStock}>
@@ -250,7 +251,7 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
         <label>Note (optional)<input value={stockForm.notes} onChange={e=>setStockForm({...stockForm,notes:e.target.value})}/></label><button className="primary-button" disabled={busy || !branchId}>Update stock</button>{!branchId&&<small className="form-hint">Select a branch first.</small>}
       </form></div><div className="panel"><PanelTitle title="Current inventory" subtitle={selectedBranch?.name || "Select a branch to view stock"}/><DataTable headers={["PRODUCT","SKU","ON HAND","SELLING PRICE"]} rows={inventory.map(p=>[p.name,p.sku||"—",String(p.quantity),money(p.price)])} empty="No inventory records yet. Add products and adjust stock." actionLabel="Clear stock" onAction={i=>clearInventory(inventory[i])} /></div></section>}
       {active === "Sales" && <section className="module-grid"><div className="panel"><PanelTitle title="Record a sale" subtitle="Choose a product and quantity. Stock is deducted automatically."/><form className="stack-form" onSubmit={recordSale}>
-        <label>Product<select required value={saleForm.product_id} onChange={e=>setSaleForm({...saleForm,product_id:e.target.value})}><option value="">Select product</option>{inventory.filter(p=>p.quantity>0).map(p=><option key={p.id} value={p.product_id}>{p.name} · {p.quantity} available · {money(p.price)}</option>)}</select></label>
+        <button type="button" className="table-action" onClick={()=>setScannerTarget("sale")}>▦ Scan product code</button>{scannerTarget === "sale" && <CameraCodeScanner onDetected={code=>{const match=products.find(item=>(item.sku||"").trim().toLowerCase()===code.trim().toLowerCase());if(match){setSaleForm(current=>({...current,product_id:match.id}));setNotice(`${match.name} selected from scanned code.`);}else{setError(`No product is registered with code ${code}. Add the code in Products first.`);}setScannerTarget(null);}} onClose={()=>setScannerTarget(null)}/>}<label>Product<select required value={saleForm.product_id} onChange={e=>setSaleForm({...saleForm,product_id:e.target.value})}><option value="">Select product</option>{inventory.filter(p=>p.quantity>0).map(p=><option key={p.id} value={p.product_id}>{p.name} · {p.quantity} available · {money(p.price)}</option>)}</select></label>
         <label>Quantity<input type="number" min="0.01" step="0.01" required value={saleForm.quantity} onChange={e=>setSaleForm({...saleForm,quantity:e.target.value})}/></label>
         <label>Payment method<select value={saleForm.payment_method} onChange={e=>setSaleForm({...saleForm,payment_method:e.target.value})}><option value="cash">Cash</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option><option value="e_wallet">E-wallet</option></select></label>
         <button className="primary-button" disabled={busy || !branchId}>Complete sale</button>{!branchId&&<small className="form-hint">Select a branch first.</small>}
@@ -270,6 +271,54 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
   </div><AiSupportWidget api={api} businessId={businessId} branchId={branchId} onOpenSupport={() => setActive("Support")} /></>;
 }
 
+
+
+function CameraCodeScanner({ onDetected, onClose }: { onDetected: (code: string) => void; onClose: () => void }) {
+  const videoRef = useState<{ current: HTMLVideoElement | null }>({ current: null })[0];
+  const [scannerError, setScannerError] = useState("");
+  useEffect(() => {
+    let stream: MediaStream | null = null;
+    let stopped = false;
+    let timer: number | undefined;
+    const Detector = (window as any).BarcodeDetector;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setScannerError("Camera access is unavailable in this browser. Enter the product code manually instead.");
+      return;
+    }
+    if (!Detector) {
+      setScannerError("This browser does not support built-in barcode scanning. Use manual code entry or a compatible barcode scanner.");
+      return;
+    }
+    (async () => {
+      try {
+        const supported = await Detector.getSupportedFormats();
+        const formats = ["qr_code", "ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "itf"].filter((format: string) => supported.includes(format));
+        if (!formats.length) throw new Error("This browser does not support the required product code formats.");
+        const detector = new Detector({ formats });
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+        if (stopped) { stream.getTracks().forEach(track => track.stop()); return; }
+        const video = videoRef.current;
+        if (!video) return;
+        video.srcObject = stream;
+        await video.play();
+        const scan = async () => {
+          if (stopped || !videoRef.current) return;
+          try {
+            const codes = await detector.detect(videoRef.current);
+            const value = codes.find((item: any) => typeof item.rawValue === "string" && item.rawValue.trim())?.rawValue;
+            if (value) { stopped = true; onDetected(value.trim()); return; }
+          } catch { /* Continue scanning; transient frame errors are harmless. */ }
+          if (!stopped) timer = window.setTimeout(scan, 180);
+        };
+        scan();
+      } catch (error) {
+        setScannerError(error instanceof Error ? error.message : "Could not start the camera. Check camera permission and try again.");
+      }
+    })();
+    return () => { stopped = true; if (timer) window.clearTimeout(timer); stream?.getTracks().forEach(track => track.stop()); };
+  }, [onDetected, videoRef]);
+  return <div className="camera-scanner"><div className="camera-scanner-head"><strong>Scan a product code</strong><button type="button" className="table-action" onClick={onClose}>Close</button></div>{scannerError ? <p className="form-hint">{scannerError}</p> : <><video ref={node => { videoRef.current = node; }} playsInline muted/><p className="form-hint">Center the product barcode or QR code in the camera view. Camera access requires a secure connection and permission.</p></>}</div>;
+}
 
 function SettingsView({ theme, onThemeChange, business, branches, selectedBranchId, api, onRefresh, onBusinessUpdated, ownerPinConfigured, onConfigurePin }: { theme: Theme; onThemeChange: (theme: Theme) => void; business?: Business; branches: Branch[]; selectedBranchId: string; api: (path: string, options?: RequestInit) => Promise<any>; onRefresh: () => Promise<void>; onBusinessUpdated: (business: Business) => void; ownerPinConfigured: boolean; onConfigurePin: () => void }) {
   const [businessForm, setBusinessForm] = useState({ name: business?.name || "", address: business?.address || "", phone: business?.phone || "", email: business?.email || "" });
