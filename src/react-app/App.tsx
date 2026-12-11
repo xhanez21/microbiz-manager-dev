@@ -308,6 +308,39 @@ function SettingsView({ theme, onThemeChange, businessName, branchName, ownerPin
   </div>;
 }
 
+function getAppHelpAnswer(question: string): string | null {
+  const q = question.toLowerCase();
+  const asksAboutAppearance = /dark mode|light mode|gray mode|grey mode|theme|appearance|display mode/.test(q);
+  if (asksAboutAppearance) {
+    return "You can change the appearance in MicroBiz Manager: open Settings from the left sidebar, find Appearance, then select Light, Dark, or Gray. Your choice is saved in this browser. I can guide you, but I have not changed the theme for you.";
+  }
+  if (/owner pin|security pin|change.*pin|set.*pin/.test(q)) {
+    return "To set or change your Owner authorization PIN, open Settings → Account & Security. Select Set owner PIN or Change PIN. The PIN is used to authorize protected actions such as voiding a sale.";
+  }
+  if (/business profile|business address|business contact|currency|tax setting/.test(q)) {
+    return "Business profile editing and regional settings are not available in this development build yet. The current workspace shows the business and branch selected at the top of the app. I won't claim those details can be changed from Settings until the controls are connected.";
+  }
+  if (/branch setting|manage branch|branch location|default branch/.test(q)) {
+    return "You can review your existing branches in the Branches section and switch the active branch using the selector at the top. Creating, editing, and archiving branch details from Settings are not available yet.";
+  }
+  if (/notification setting|alert preference|email notification/.test(q)) {
+    return "Notification preferences are not configurable yet. The dashboard currently displays Business Intelligence alerts based on recorded sales and inventory.";
+  }
+  if (/subscription|billing|payment plan|cancel.*plan/.test(q)) {
+    return "Subscription and billing controls are not active in this development build. No subscription, renewal, or payment changes can be made here.";
+  }
+  if (/export.*data|download.*data|backup/.test(q)) {
+    return "Business data export and backup controls are not available in Settings yet. Your records remain in the connected development database; I won't suggest that a backup or export has been created.";
+  }
+  if (/sales.*inventory setting|receipt setting|stock threshold|payment default/.test(q)) {
+    return "Sales and inventory preferences are not configurable from Settings yet. Current sales and stock operations use the defaults built into this development version.";
+  }
+  if (/ai.*setting|intelligence.*setting|forecast setting/.test(q)) {
+    return "AI Support can investigate available business records, and the dashboard shows current Business Intelligence signals. Custom AI, alert, and forecast preferences are not configurable yet.";
+  }
+  return null;
+}
+
 type AiMessage = { role: "user" | "assistant"; text: string };
 function AiSupportWidget({ api, businessId, branchId, onOpenSupport }: { api: (path: string, options?: RequestInit) => Promise<any>; businessId: string; branchId: string; onOpenSupport: () => void }) {
   const [open, setOpen] = useState(false);
@@ -364,6 +397,12 @@ function AiSupportWidget({ api, businessId, branchId, onOpenSupport }: { api: (p
     setTicketCreated(false);
     stopVoiceInput();
     try {
+      const appHelp = getAppHelpAnswer(question);
+      if (appHelp) {
+        setMessages(current => [...current, { role: "assistant", text: appHelp }]);
+        setNotice("MicroBiz feature guidance · no business records changed.");
+        return;
+      }
       const history = messages.slice(-10).map(message => ({
         role: message.role,
         content: message.text
