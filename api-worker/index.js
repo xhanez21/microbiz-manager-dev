@@ -61,7 +61,7 @@ function json(data, status = 200, origin = "") {
 function corsHeaders(origin) {
   return {
     "Access-Control-Allow-Origin": ALLOWED_PARTIES.includes(origin) ? origin : "",
-    "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin"
