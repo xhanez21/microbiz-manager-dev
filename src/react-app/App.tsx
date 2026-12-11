@@ -7,7 +7,7 @@ type Business = { id: string; name: string; address?: string | null; phone?: str
 type Branch = { id: string; name: string; address?: string | null; phone?: string | null; email?: string | null; is_active?: number };
 type Product = { id: string; name: string; sku?: string | null; price: number; cost: number };
 type StockItem = Product & { product_id: string; quantity: number };
-type Sale = { id: string; receipt_number: string; total: number; payment_method: string; created_at: string; status: string; branch_name?: string };
+type Sale = { id: string; receipt_number: string; total: number; payment_method: string; created_at: string; status: string; branch_id?: string; branch_name?: string };
 type Expense = { id: string; category: string; description: string; amount: number; expense_date: string };
 type DashboardData = { today_sales: number; sales_count: number; today_expenses: number; estimated_profit: number; product_count: number; low_stock_count: number };
 type IntelligenceInsight = { type: string; severity: "urgent" | "warning"; title: string; product_id: string; product_name: string; branch_id: string; branch_name: string; current_stock: number; sold_last_7: number; sold_previous_7: number; daily_rate: number; days_cover: number | null; reason: string };
@@ -251,7 +251,7 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
       <section className="page-heading"><div><p className="eyebrow">BUSINESS MANAGEMENT</p><h1>{active}</h1><p className="subheading">{selectedBranch ? `Managing ${selectedBranch.name}` : "Your business overview across branches."}</p></div>{active === "Products" && <button className="primary-button" onClick={() => document.getElementById("product-name")?.focus()}>+ Add product</button>}</section>
       {error && <div className="alert error">{error}</div>}{notice && <div className="alert success">{notice}</div>}
       {loading && <div className="inline-loading">Refreshing records…</div>}
-      {active === "Dashboard" && <DashboardView data={dashboard} sales={sales.slice(0,5)} insights={intelligence} onNavigate={setActive} />}
+      {active === "Dashboard" && <DashboardView data={dashboard} sales={sales} insights={intelligence} branchId={branchId} onNavigate={setActive} />}
       {active === "Products" && <section className="module-grid"><div className="panel"><PanelTitle title="Add a product" subtitle="Create a product in your business catalog."/><form className="stack-form" onSubmit={createProduct}>
         <label>Product name<input id="product-name" required value={productForm.name} onChange={e=>setProductForm({...productForm,name:e.target.value})} placeholder="Product name"/></label>
         <label>Product code / Barcode<input value={productForm.sku} onChange={e=>setProductForm({...productForm,sku:e.target.value})} placeholder="Scan or enter barcode / SKU"/></label><button type="button" className="table-action" onClick={()=>setScannerTarget("product")}>▦ Scan product code with camera</button>{scannerTarget === "product" && <CameraCodeScanner onDetected={code=>{setProductForm(current=>({...current,sku:code}));setScannerTarget(null);const match=products.find(item=>normalizeProductCode(item.sku)===normalizeProductCode(code));setError(match?`This code already belongs to ${match.name}.`:"");setNotice(match?"Existing product detected. No new product was created.":"New code detected. Complete the details to register this product.");}} onClose={()=>setScannerTarget(null)}/>}
@@ -588,17 +588,80 @@ function SupportView({api,businessId}:{api:(path:string,options?:RequestInit)=>P
 function PanelTitle({title,subtitle}:{title:string;subtitle:string}) { return <div className="panel-heading"><div><h2>{title}</h2><p>{subtitle}</p></div></div>; }
 function Stat({label,value,note,tone}:{label:string;value:string;note:string;tone:string}) { return <div className="stat-card"><div className="stat-top"><span>{label}</span><span className={`stat-icon ${tone}`}>{tone==="green"?"↗":tone==="orange"?"−":tone==="blue"?"₱":"▤"}</span></div><strong>{value}</strong><small>{note}</small></div>; }
 function DataTable({headers,rows,empty,actionLabel,onAction,actionDisabled}:{headers:string[];rows:string[][];empty:string;actionLabel?:string|((index:number)=>string);onAction?:(index:number)=>void;actionDisabled?:(index:number)=>boolean}) { return <div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}{onAction&&<th>ACTION</th>}</tr></thead><tbody>{rows.length?rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{cell}</td>)}{onAction&&<td><button type="button" className="table-action" disabled={!!actionDisabled?.(i)} onClick={()=>onAction(i)}>{typeof actionLabel==="function"?actionLabel(i):actionLabel||"Manage"}</button></td>}</tr>):<tr><td colSpan={headers.length+(onAction?1:0)} className="empty-cell">{empty}</td></tr>}</tbody></table></div>; }
-function DashboardView({data,sales,insights,onNavigate}:{data:DashboardData|null;sales:Sale[];insights:IntelligenceInsight[];onNavigate:(m:Module)=>void}) {
+function DashboardView({data,sales,insights,branchId,onNavigate}:{data:DashboardData|null;sales:Sale[];insights:IntelligenceInsight[];branchId:string;onNavigate:(m:Module)=>void}) {
   const fastSelling = insights.filter(item => item.type === "sales_spike").length;
   const stockRisks = insights.filter(item => item.type === "stockout_risk" || item.type === "low_stock").length;
-  return <><div className="stats-grid"><Stat label="Today's sales" value={money(data?.today_sales||0)} note={`${data?.sales_count||0} completed transactions`} tone="green"/><Stat label="Today's expenses" value={money(data?.today_expenses||0)} note="Recorded expenses" tone="orange"/><Stat label="Estimated profit" value={money(data?.estimated_profit||0)} note="Sales less expenses" tone="blue"/><Stat label="Products" value={String(data?.product_count||0)} note={`${data?.low_stock_count||0} low-stock items`} tone="purple"/></div>
+  const targetKey = "microbiz-weekly-target-" + (branchId || "all");
+  const [dailyTarget,setDailyTarget] = useState<number>(() => {
+    const saved = Number(window.localStorage.getItem(targetKey));
+    return [2000,4000,6000,8000,10000].includes(saved) ? saved : 2000;
+  });
+  useEffect(() => {
+    const saved = Number(window.localStorage.getItem(targetKey));
+    setDailyTarget([2000,4000,6000,8000,10000].includes(saved) ? saved : 2000);
+  },[targetKey]);
+  function changeTarget(value:number) {
+    setDailyTarget(value);
+    window.localStorage.setItem(targetKey,String(value));
+  }
+  const week = useMemo(() => {
+    const now = new Date();
+    const today = new Date(now.getFullYear(),now.getMonth(),now.getDate());
+    const sunday = new Date(today);
+    sunday.setDate(today.getDate()-today.getDay());
+    const days = Array.from({length:7},(_,index) => {
+      const date = new Date(sunday);
+      date.setDate(sunday.getDate()+index);
+      return { date, label: date.toLocaleDateString(undefined,{weekday:"short"}), total:0, isToday:date.getTime()===today.getTime() };
+    });
+    for (const sale of sales) {
+      if (sale.status !== "completed" || (branchId && sale.branch_id !== branchId)) continue;
+      const created = new Date(sale.created_at);
+      if (Number.isNaN(created.getTime())) continue;
+      const index = Math.floor((new Date(created.getFullYear(),created.getMonth(),created.getDate()).getTime()-sunday.getTime())/86400000);
+      if (index>=0 && index<7) days[index].total += Number(sale.total || 0);
+    }
+    return days;
+  },[sales,branchId]);
+  const weeklySales = week.reduce((sum,day)=>sum+day.total,0);
+  const weeklyTarget = dailyTarget*7;
+  const bestDay = week.reduce((best,day)=>day.total>best.total?day:best,week[0]);
+  const todayData = week.find(day=>day.isToday)!;
+  const achieved = weeklyTarget>0 ? Math.min(100,weeklySales/weeklyTarget*100) : 0;
+  const chartMax = Math.max(dailyTarget,...week.map(day=>day.total),1)*1.18;
+  const x = (index:number)=>52+index*96;
+  const y = (value:number)=>178-(value/chartMax)*145;
+  const actualPoints = week.map((day,index)=>`${x(index)},${y(day.total)}`).join(" ");
+  let coachComment = "Every sale counts. Keep recording your transactions to build a clearer picture of this week's performance.";
+  if (weeklySales===0) coachComment = "A new week is a fresh opportunity. Record your sales and watch your progress grow.";
+  else if (weeklySales>=weeklyTarget) coachComment = "You reached your weekly sales target. Excellent work—keep that momentum going!";
+  else if (bestDay.total>0 && bestDay.total>=dailyTarget) coachComment = `You achieved your highest sales day this week on ${bestDay.label}. Congratulations!`;
+  else if (todayData.total>=dailyTarget) coachComment = "You've reached today's sales target. Great work—keep the momentum going!";
+  else if (weeklySales/weeklyTarget>=0.7) coachComment = "You're making good progress toward your weekly target. Keep going—you are getting closer!";
+  else coachComment = "Every step forward matters. Keep serving your customers and building toward your target.";
+  return <>
+    <div className="stats-grid"><Stat label="Today's sales" value={money(data?.today_sales||0)} note={`${data?.sales_count||0} completed transactions`} tone="green"/><Stat label="Today's expenses" value={money(data?.today_expenses||0)} note="Recorded expenses" tone="orange"/><Stat label="Estimated profit" value={money(data?.estimated_profit||0)} note="Product costs and expenses deducted" tone="blue"/><Stat label="Products" value={String(data?.product_count||0)} note={`${data?.low_stock_count||0} low-stock items`} tone="purple"/></div>
+    <section className="panel weekly-sales-panel">
+      <div className="panel-heading"><div><h2>Weekly Sales</h2><p>Sunday to Saturday · {branchId ? "Selected branch" : "All branches"}</p></div><label className="weekly-target-control">Daily target<select value={dailyTarget} onChange={event=>changeTarget(Number(event.target.value))}>{[2000,4000,6000,8000,10000].map(value=><option key={value} value={value}>{money(value)}</option>)}</select></label></div>
+      <div className="weekly-chart-summary"><div><span>Sales this week</span><strong>{money(weeklySales)}</strong></div><div><span>Weekly target</span><strong>{money(weeklyTarget)}</strong></div><div><span>Target achieved</span><strong>{Math.round(achieved)}%</strong></div></div>
+      <div className="weekly-chart-wrap"><svg className="weekly-chart" viewBox="0 0 680 220" role="img" aria-label="Weekly sales chart from Sunday to Saturday. The current day is highlighted.">
+        {[0,1,2,3].map(tick=><g key={tick}><line x1="42" x2="650" y1={33+tick*48} y2={33+tick*48} className="weekly-gridline"/><text x="35" y={37+tick*48} textAnchor="end" className="weekly-axis-label">{money(chartMax*(1-tick/3)).replace("PHP","₱").replace("₱","")}</text></g>)}
+        {week.map((day,index)=>day.isToday?<rect key={day.label} x={x(index)-34} y="15" width="68" height="184" rx="9" className="weekly-today-band"/>:null)}
+        <line x1="52" x2="628" y1={y(dailyTarget)} y2={y(dailyTarget)} className="weekly-target-line"/>
+        <polyline points={actualPoints} className="weekly-actual-line"/>
+        {week.map((day,index)=><g key={day.label}><circle cx={x(index)} cy={y(day.total)} r={day.isToday?7:5} className={day.isToday?"weekly-point weekly-point-today":"weekly-point"}/><text x={x(index)} y="204" textAnchor="middle" className={day.isToday?"weekly-day-label is-today":"weekly-day-label"}>{day.label}{day.isToday?" •":""}</text></g>)}
+      </svg></div>
+      <div className="weekly-legend"><span><i className="legend-actual"/>Actual sales</span><span><i className="legend-target"/>Daily target</span><span className="weekly-today-key">Highlighted day: Today</span></div>
+      <div className="weekly-coach"><span className="weekly-coach-icon">✦</span><div><strong>AI Sales Coach</strong><p>{coachComment}</p></div></div>
+      <p className="weekly-best-day">Best sales day: <strong>{bestDay.total>0?bestDay.label+" · "+money(bestDay.total):"No completed sales yet"}</strong></p>
+    </section>
     <section className="panel intelligence-panel"><div className="panel-heading"><div><h2>Business Intelligence</h2><p>Demand changes and stock risks detected from your saved sales and inventory.</p></div><span className={insights.some(item=>item.severity==="urgent")?"intelligence-status urgent":"intelligence-status"}>{insights.length ? `${insights.length} alerts` : "Monitoring"}</span></div>
       <div className="intelligence-metrics"><div><strong>{fastSelling}</strong><span>Sales accelerating</span></div><div><strong>{stockRisks}</strong><span>Stock risks</span></div><div><strong>{insights.filter(item=>item.severity==="urgent").length}</strong><span>Urgent</span></div></div>
       <div className="intelligence-list">{insights.length ? insights.slice(0,8).map(item=><article className={`intelligence-item ${item.severity}`} key={item.product_id+"-"+item.branch_id+"-"+item.type}><div className="intelligence-item-top"><strong>{item.product_name}</strong><span className={`intelligence-badge ${item.severity}`}>{item.severity==="urgent"?"URGENT":"REVIEW"}</span></div><p>{item.title} · {item.branch_name}</p><small>{item.reason}</small><div className="intelligence-meta"><span>{item.current_stock} units on hand</span><span>{item.sold_last_7} sold in 7 days</span>{item.days_cover !== null && <span>{item.days_cover} days of stock</span>}</div></article>) : <div className="intelligence-empty"><strong>No demand or stock risks detected.</strong><span>As sales are recorded, MicroBiz will compare the last 7 days with the previous 7 days and monitor stock coverage.</span></div>}</div>
       <p className="intelligence-footnote">Signals use recorded sales from the last 14 days and current stock. Recommendations improve as more sales history and supplier lead-time data become available.</p>
     </section>
     <div className="content-grid"><section className="panel"><PanelTitle title="Business performance" subtitle="Live totals from your saved transactions"/><div className="summary-lines"><div><span>Sales today</span><strong>{money(data?.today_sales||0)}</strong></div><div><span>Expenses today</span><strong>{money(data?.today_expenses||0)}</strong></div><div><span>Estimated profit today</span><strong>{money(data?.estimated_profit||0)}</strong></div></div></section><section className="panel"><PanelTitle title="Quick actions" subtitle="Go straight to a task"/><div className="quick-actions"><button onClick={()=>onNavigate("Products")}>＋ Add product</button><button onClick={()=>onNavigate("Inventory")}>▥ Adjust stock</button><button onClick={()=>onNavigate("Sales")}>↗ Record a sale</button><button onClick={()=>onNavigate("Expenses")}>− Record expense</button></div></section></div>
-    <section className="panel activity-panel"><div className="panel-heading"><div><h2>Recent sales</h2><p>Latest saved transactions</p></div><button className="text-button" onClick={()=>onNavigate("Sales")}>View all →</button></div><DataTable headers={["RECEIPT","BRANCH","DATE","TOTAL"]} rows={sales.map(s=>[s.receipt_number,s.branch_name||"—",new Date(s.created_at).toLocaleString(),money(s.total)])} empty="Your sales will appear here after the first transaction."/></section>
+    <section className="panel activity-panel"><div className="panel-heading"><div><h2>Recent sales</h2><p>Latest saved transactions</p></div><button className="text-button" onClick={()=>onNavigate("Sales")}>View all →</button></div><DataTable headers={["RECEIPT","BRANCH","DATE","TOTAL"]} rows={sales.slice(0,5).map(s=>[s.receipt_number,s.branch_name||"—",new Date(s.created_at).toLocaleString(),money(s.total)])} empty="Your sales will appear here after the first transaction."/></section>
   </>;
 }
 export default App;
