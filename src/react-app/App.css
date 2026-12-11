@@ -132,7 +132,7 @@ body { background: #f1f3f2; }
   z-index: -1;
   inset: 0;
   pointer-events: none;
-  opacity: .20;
+  opacity: .42;
   background-repeat: no-repeat;
   background-position: center top;
   background-size: cover;
