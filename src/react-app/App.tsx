@@ -619,9 +619,9 @@ function DashboardView({data,sales,insights,branchId,onNavigate}:{data:Dashboard
     window.localStorage.setItem(targetKey,String(value));
   }
   function changeWeeklyTarget(value:number) {
-    if (!Number.isFinite(value) || value <= 0) return;
+    if (!Number.isFinite(value) || value < 0) return;
     setWeeklyTarget(value);
-    window.localStorage.setItem(weeklyTargetKey,String(value));
+    if (value > 0) window.localStorage.setItem(weeklyTargetKey,String(value));
   }
   const week = useMemo(() => {
     const now = new Date();
@@ -661,7 +661,7 @@ function DashboardView({data,sales,insights,branchId,onNavigate}:{data:Dashboard
   return <>
     <div className="stats-grid"><Stat label="Today's sales" value={money(data?.today_sales||0)} note={`${data?.sales_count||0} completed transactions`} tone="green"/><Stat label="Today's expenses" value={money(data?.today_expenses||0)} note="Recorded expenses" tone="orange"/><Stat label="Estimated profit" value={money(data?.estimated_profit||0)} note="Product costs and expenses deducted" tone="blue"/><Stat label="Products" value={String(data?.product_count||0)} note={`${data?.low_stock_count||0} low-stock items`} tone="purple"/></div>
     <section className="panel weekly-sales-panel">
-      <div className="panel-heading"><div><h2>Weekly Sales</h2><p>Sunday to Saturday · {branchId ? "Selected branch" : "All branches"}</p></div><div className="weekly-target-controls"><label className="weekly-target-control">Daily target<select value={dailyTarget} onChange={event=>changeTarget(Number(event.target.value))}>{[2000,4000,6000,8000,10000].map(value=><option key={value} value={value}>{money(value)}</option>)}</select></label><label className="weekly-target-control">Weekly target<input aria-label="Custom weekly sales target in Philippine pesos" type="number" min="1" step="100" value={weeklyTarget} onChange={event=>changeWeeklyTarget(Number(event.target.value))}/></label></div></div>
+      <div className="panel-heading"><div><h2>Weekly Sales</h2><p>Sunday to Saturday · {branchId ? "Selected branch" : "All branches"}</p></div><div className="weekly-target-controls"><label className="weekly-target-control">Daily target<select value={dailyTarget} onChange={event=>changeTarget(Number(event.target.value))}>{[2000,4000,6000,8000,10000].map(value=><option key={value} value={value}>{money(value)}</option>)}</select></label><label className="weekly-target-control">Weekly target<input aria-label="Custom weekly sales target in Philippine pesos" type="number" min="1" step="100" value={weeklyTarget || ""} onChange={event=>changeWeeklyTarget(event.target.value === "" ? 0 : Number(event.target.value))} onBlur={()=>{if(weeklyTarget<=0)changeWeeklyTarget(dailyTarget*7);}}/></label></div></div>
       <div className="weekly-chart-summary"><div><span>Sales this week</span><strong>{money(weeklySales)}</strong></div><div><span>Weekly target</span><strong>{money(weeklyGoal)}</strong></div><div><span>Target achieved</span><strong>{Math.round(achieved)}%</strong></div></div>
       <div className="weekly-chart-wrap"><svg className="weekly-chart" viewBox="0 0 680 220" role="img" aria-label="Weekly sales chart from Sunday to Saturday. The current day is highlighted.">
         {[0,1,2,3].map(tick=><g key={tick}><line x1="42" x2="650" y1={33+tick*48} y2={33+tick*48} className="weekly-gridline"/><text x="35" y={37+tick*48} textAnchor="end" className="weekly-axis-label">{money(chartMax*(1-tick/3)).replace("PHP","₱").replace("₱","")}</text></g>)}
