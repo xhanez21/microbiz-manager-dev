@@ -317,3 +317,11 @@ body { background: #f1f3f2; }
 .theme-gray .settings-icon { background:#e3e7e4; color:#46514a; }
 .theme-gray .settings-status.ready { background:#e2e8e3; color:#3f5948; }
 .theme-gray .settings-detail-row { border-color:#e0e3e1; }
+
+
+/* Keep the BUSINESS MANAGEMENT eyebrow legible in dark appearance */
+.theme-dark .page-content .page-heading .eyebrow {
+  color: #d6e7dc;
+  font-weight: 800;
+  text-shadow: 0 1px 3px rgba(0,0,0,.55);
+}
