@@ -643,6 +643,28 @@ async function handle(request, env, ctx, url, origin) {
       bindBusinessBranch("SELECT receipt_number, total, payment_method, created_at FROM sales WHERE business_id = ? AND status = 'completed'" + branchFilter + " ORDER BY created_at DESC LIMIT 20").all(),
       bindBusinessBranch("SELECT category, description, amount, expense_date FROM expenses e WHERE business_id = ? AND NOT EXISTS (SELECT 1 FROM expense_voids ev WHERE ev.expense_id = e.id)" + branchFilter + " ORDER BY expense_date DESC LIMIT 20").all()
     ]);
+    // Exact receipt lookup is read-only and scoped to this authenticated business and selected branch.
+    const receiptMatch = question.match(/\bMB-\d{14}-[A-F0-9]{6}\b/i);
+    let receiptLookup = null;
+    if (receiptMatch) {
+      const receiptNumber = receiptMatch[0].toUpperCase();
+      const receiptSql = "SELECT s.id, s.receipt_number, s.status, s.subtotal, s.discount, s.tax, s.total, s.payment_method, s.created_at, b.name AS branch_name, sv.reason AS void_reason FROM sales s JOIN branches b ON b.id = s.branch_id LEFT JOIN sale_voids sv ON sv.sale_id = s.id WHERE s.business_id = ? AND s.receipt_number = ?" + (branchId ? " AND s.branch_id = ?" : "") + " LIMIT 1";
+      const receiptQuery = branchId
+        ? env.DB.prepare(receiptSql).bind(businessId, receiptNumber, branchId)
+        : env.DB.prepare(receiptSql).bind(businessId, receiptNumber);
+      const sale = await receiptQuery.first();
+      if (!sale) {
+        receiptLookup = { requestedReceipt: receiptNumber, found: false, note: "No matching receipt exists in the authorized business and selected branch scope." };
+      } else {
+        const items = await env.DB.prepare("SELECT item_name, quantity, unit_price, line_total FROM sale_items WHERE sale_id = ? ORDER BY rowid").bind(sale.id).all();
+        receiptLookup = {
+          requestedReceipt: receiptNumber,
+          found: true,
+          sale: { receiptNumber: sale.receipt_number, status: sale.status, branch: sale.branch_name, date: sale.created_at, paymentMethod: sale.payment_method, subtotal: Number(sale.subtotal || 0), discount: Number(sale.discount || 0), tax: Number(sale.tax || 0), total: Number(sale.total || 0), voidReason: sale.void_reason || null },
+          items: (items.results || []).map(item => ({ product: item.item_name, quantity: Number(item.quantity || 0), unitPrice: Number(item.unit_price || 0), lineTotal: Number(item.line_total || 0) }))
+        };
+      }
+    }
     const context = {
       scope: branchId ? "selected branch" : "all active branches",
       currentDate: new Date().toISOString().slice(0, 10),
@@ -675,28 +697,6 @@ async function handle(request, env, ctx, url, origin) {
       },
       receiptLookup
     };
-    // Exact receipt lookup is read-only and scoped to this authenticated business and selected branch.
-    const receiptMatch = question.match(/\bMB-\d{14}-[A-F0-9]{6}\b/i);
-    let receiptLookup = null;
-    if (receiptMatch) {
-      const receiptNumber = receiptMatch[0].toUpperCase();
-      const receiptSql = "SELECT s.id, s.receipt_number, s.status, s.subtotal, s.discount, s.tax, s.total, s.payment_method, s.created_at, b.name AS branch_name, sv.reason AS void_reason FROM sales s JOIN branches b ON b.id = s.branch_id LEFT JOIN sale_voids sv ON sv.sale_id = s.id WHERE s.business_id = ? AND s.receipt_number = ?" + (branchId ? " AND s.branch_id = ?" : "") + " LIMIT 1";
-      const receiptQuery = branchId
-        ? env.DB.prepare(receiptSql).bind(businessId, receiptNumber, branchId)
-        : env.DB.prepare(receiptSql).bind(businessId, receiptNumber);
-      const sale = await receiptQuery.first();
-      if (!sale) {
-        receiptLookup = { requestedReceipt: receiptNumber, found: false, note: "No matching receipt exists in the authorized business and selected branch scope." };
-      } else {
-        const items = await env.DB.prepare("SELECT item_name, quantity, unit_price, line_total FROM sale_items WHERE sale_id = ? ORDER BY rowid").bind(sale.id).all();
-        receiptLookup = {
-          requestedReceipt: receiptNumber,
-          found: true,
-          sale: { receiptNumber: sale.receipt_number, status: sale.status, branch: sale.branch_name, date: sale.created_at, paymentMethod: sale.payment_method, subtotal: Number(sale.subtotal || 0), discount: Number(sale.discount || 0), tax: Number(sale.tax || 0), total: Number(sale.total || 0), voidReason: sale.void_reason || null },
-          items: (items.results || []).map(item => ({ product: item.item_name, quantity: Number(item.quantity || 0), unitPrice: Number(item.unit_price || 0), lineTotal: Number(item.line_total || 0) }))
-        };
-      }
-    }
     const issuePattern = /\b(error|bug|crash|crashing|not working|doesn't work|does not work|can't|cannot|unable to|failed|failure|keeps loading|stuck|blank screen|won't save|cannot save)\b/i;
     const escalationSuggested = issuePattern.test(question);
 
