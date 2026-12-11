@@ -49,6 +49,7 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
   const [branchId, setBranchId] = useState("");
   const [active, setActive] = useState<Module>("Dashboard");
   const [jumpToAlerts, setJumpToAlerts] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   useEffect(() => {
     if (!jumpToAlerts || active !== "Dashboard") return;
     document.getElementById("business-intelligence-alerts")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -250,7 +251,17 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
     <main className="main-area"><header className="topbar"><div className="mobile-brand"><div className="brand-mark">M</div><strong>MicroBiz</strong></div><div className="breadcrumb">Workspace <span>/</span> {active}</div><div className="topbar-right">
       <select aria-label="Select business" value={businessId} onChange={e => { setBusinessId(e.target.value); setBranchId(""); }}><option value="">Select business</option>{businesses.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
       <select aria-label="Select branch" value={branchId} onChange={e => setBranchId(e.target.value)}><option value="">All branches</option>{branches.filter(b => b.is_active !== 0).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
-      <button className="notification-button" aria-label={`${intelligence.length} business intelligence alerts`} title="View business intelligence alerts" onClick={() => { setJumpToAlerts(true); setActive("Dashboard"); }}>🔔{intelligence.length > 0 && <span>{intelligence.length}</span>}</button>
+      <div className="notification-wrap">
+        <button type="button" className="notification-button" aria-label={`${intelligence.length} business intelligence alerts`} aria-expanded={notificationsOpen} aria-controls="notification-panel" title="View notifications" onClick={() => setNotificationsOpen(value => !value)}>🔔{intelligence.length > 0 && <span>{intelligence.length}</span>}</button>
+        {notificationsOpen && <section className="notification-panel" id="notification-panel" aria-label="Notifications">
+          <div className="notification-panel-heading"><div><strong>Notifications</strong><small>{intelligence.length ? `${intelligence.length} business alerts need your attention` : "Business alerts and updates"}</small></div><button type="button" className="notification-close" aria-label="Close notifications" onClick={() => setNotificationsOpen(false)}>×</button></div>
+          {intelligence.length ? <div className="notification-items">{intelligence.map(item => <button type="button" className="notification-item" key={item.product_id + "-" + item.branch_id + "-" + item.type} onClick={() => { setNotificationsOpen(false); setJumpToAlerts(true); setActive("Dashboard"); }}>
+            <span className={`notification-severity ${item.severity}`}>{item.severity === "urgent" ? "URGENT" : "REVIEW"}</span>
+            <strong>{item.product_name}</strong><span className="notification-type">{item.title} · {item.branch_name}</span><small>{item.reason}</small>
+          </button>)}</div> : <div className="notification-empty"><strong>You're all caught up.</strong><span>No business intelligence alerts for the selected branch.</span></div>}
+          <button type="button" className="notification-view-all" onClick={() => { setNotificationsOpen(false); setJumpToAlerts(true); setActive("Dashboard"); }}>View Business Intelligence</button>
+        </section>}
+      </div>
     </div></header>
     <div className={`page-content page-${active.toLowerCase()}`}>
       <div className="live-notice"><span className="notice-dot" /> LIVE BUSINESS DATA</div>
