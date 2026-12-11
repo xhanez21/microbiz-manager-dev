@@ -652,7 +652,7 @@ function DashboardView({data,sales,insights,branchId,onNavigate}:{data:Dashboard
         {week.map((day,index)=><g key={day.label}><circle cx={x(index)} cy={y(day.total)} r={day.isToday?7:5} className={day.isToday?"weekly-point weekly-point-today":"weekly-point"}/><text x={x(index)} y="204" textAnchor="middle" className={day.isToday?"weekly-day-label is-today":"weekly-day-label"}>{day.label}{day.isToday?" •":""}</text></g>)}
       </svg></div>
       <div className="weekly-legend"><span><i className="legend-actual"/>Actual sales</span><span><i className="legend-target"/>Daily target</span><span className="weekly-today-key">Highlighted day: Today</span></div>
-      <div className="weekly-coach"><span className="weekly-coach-icon">✦</span><div><strong>AI Sales Coach</strong><p>{coachComment}</p></div></div>
+      <div className="weekly-coach"><span className="weekly-coach-icon">✦</span><div><strong>Weekly Sales Coach</strong><p>{coachComment}</p></div></div>
       <p className="weekly-best-day">Best sales day: <strong>{bestDay.total>0?bestDay.label+" · "+money(bestDay.total):"No completed sales yet"}</strong></p>
     </section>
     <section className="panel intelligence-panel"><div className="panel-heading"><div><h2>Business Intelligence</h2><p>Demand changes and stock risks detected from your saved sales and inventory.</p></div><span className={insights.some(item=>item.severity==="urgent")?"intelligence-status urgent":"intelligence-status"}>{insights.length ? `${insights.length} alerts` : "Monitoring"}</span></div>
