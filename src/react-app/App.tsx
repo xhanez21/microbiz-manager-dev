@@ -271,6 +271,43 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
 }
 
 
+function SettingsView({ theme, onThemeChange, businessName, branchName, ownerPinConfigured, onConfigurePin }: { theme: Theme; onThemeChange: (theme: Theme) => void; businessName: string; branchName: string; ownerPinConfigured: boolean; onConfigurePin: () => void }) {
+  const themeOptions: { id: Theme; label: string; description: string; icon: string }[] = [
+    { id: "light", label: "Light", description: "Clean and bright", icon: "☀" },
+    { id: "dark", label: "Dark", description: "Comfortable in low light", icon: "☾" },
+    { id: "gray", label: "Gray", description: "Neutral and understated", icon: "◐" }
+  ];
+  const planned = [
+    { icon: "🏢", title: "Business Profile", description: "Business name, logo, address, contact details, currency, and tax preferences.", items: "Business identity · Contact details · Regional preferences" },
+    { icon: "⌂", title: "Branch Management", description: "Manage branch details, locations, and default branch preferences.", items: "Branch details · Locations · Default branch" },
+    { icon: "♧", title: "Notifications", description: "Choose which business alerts and summaries you want to receive.", items: "Low-stock alerts · Sales targets · AI insights · Summaries" },
+    { icon: "▤", title: "Sales & Inventory", description: "Set operational defaults for receipts, payments, and stock monitoring.", items: "Receipt settings · Payment defaults · Stock thresholds" },
+    { icon: "✦", title: "AI & Intelligence", description: "Manage how business insights and AI recommendations are presented.", items: "Insight preferences · Recommendation alerts · Forecast settings" },
+    { icon: "⇩", title: "Data & Privacy", description: "Review data controls and manage business data exports and backups.", items: "Data export · Backup information · Privacy" },
+    { icon: "◇", title: "Subscription & Billing", description: "Review your plan, payment history, and subscription controls when billing launches.", items: "Current plan · Payment history · Renewal and cancellation" }
+  ];
+  return <div className="settings-layout">
+    <section className="panel settings-section">
+      <div className="settings-section-heading"><div><span className="settings-icon">◐</span><div><h2>Appearance</h2><p>Choose how MicroBiz Manager looks on this device.</p></div></div><span className="settings-status ready">Available now</span></div>
+      <div className="theme-options">{themeOptions.map(option => <button type="button" key={option.id} className={`theme-option theme-preview-${option.id} ${theme === option.id ? "selected" : ""}`} onClick={() => onThemeChange(option.id)} aria-pressed={theme === option.id}><span className="theme-swatch"><span>{option.icon}</span><b>Aa</b><i /></span><strong>{option.label}</strong><small>{option.description}</small>{theme === option.id && <span className="theme-selected">Selected</span>}</button>)}</div>
+      <p className="settings-note">Your appearance preference is saved in this browser and does not change other users' themes.</p>
+    </section>
+    <section className="panel settings-section">
+      <div className="settings-section-heading"><div><span className="settings-icon">♙</span><div><h2>Account & Security</h2><p>Protect access to important business actions.</p></div></div><span className="settings-status ready">Available now</span></div>
+      <div className="settings-detail-row"><div><strong>Owner authorization PIN</strong><small>{ownerPinConfigured ? "An owner PIN is configured for protected actions." : "Set an owner PIN to authorize sale voids."}</small></div><button className="table-action" type="button" onClick={onConfigurePin}>{ownerPinConfigured ? "Change PIN" : "Set owner PIN"}</button></div>
+      <div className="settings-detail-row"><div><strong>Sign-in and account access</strong><small>Account sign-in is managed securely through your identity provider.</small></div><span className="settings-status ready">Managed</span></div>
+    </section>
+    <section className="panel settings-section">
+      <div className="settings-section-heading"><div><span className="settings-icon">▦</span><div><h2>Current Workspace</h2><p>Business and branch currently selected.</p></div></div><span className="settings-status ready">Connected</span></div>
+      <div className="settings-detail-row"><div><strong>Business</strong><small>{businessName}</small></div></div>
+      <div className="settings-detail-row"><div><strong>Branch view</strong><small>{branchName}</small></div></div>
+      <div className="settings-detail-row"><div><strong>Base currency</strong><small>PHP · Philippine Peso (current application default)</small></div></div>
+    </section>
+    <div className="settings-subheading"><div><p className="eyebrow">WORKSPACE CONTROLS</p><h2>More settings</h2><p>These sections are planned for upcoming development. They are shown here so you can review the proposed organization.</p></div></div>
+    <div className="settings-card-grid">{planned.map(item => <article className="panel settings-preview-card" key={item.title}><div className="settings-preview-top"><span className="settings-icon">{item.icon}</span><span className="settings-status planned">Planned</span></div><h3>{item.title}</h3><p>{item.description}</p><small>{item.items}</small></article>)}</div>
+  </div>;
+}
+
 type AiMessage = { role: "user" | "assistant"; text: string };
 function AiSupportWidget({ api, businessId, branchId, onOpenSupport }: { api: (path: string, options?: RequestInit) => Promise<any>; businessId: string; branchId: string; onOpenSupport: () => void }) {
   const [open, setOpen] = useState(false);
