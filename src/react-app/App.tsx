@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { BrowserMultiFormatReader } from "@zxing/browser";
 import { SignInButton, SignUpButton, UserButton, useAuth, useUser } from "@clerk/react";
 import "./App.css";
 
@@ -278,47 +279,44 @@ function CameraCodeScanner({ onDetected, onClose }: { onDetected: (code: string)
   const [scannerError, setScannerError] = useState("");
   const onDetectedRef = useState<{ current: (code: string) => void }>({ current: onDetected })[0];
   onDetectedRef.current = onDetected;
+
   useEffect(() => {
-    let stream: MediaStream | null = null;
+    let controls: { stop: () => void } | undefined;
     let stopped = false;
-    let timer: number | undefined;
-    const Detector = (window as any).BarcodeDetector;
+
     if (!navigator.mediaDevices?.getUserMedia) {
       setScannerError("Camera access is unavailable in this browser. Enter the product code manually instead.");
       return;
     }
-    if (!Detector) {
-      setScannerError("This browser does not support built-in barcode scanning. Use manual code entry or a compatible barcode scanner.");
-      return;
-    }
-    (async () => {
+
+    const reader = new BrowserMultiFormatReader();
+    const startScanner = async () => {
       try {
-        const supported = await Detector.getSupportedFormats();
-        const formats = ["qr_code", "ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "itf"].filter((format: string) => supported.includes(format));
-        if (!formats.length) throw new Error("This browser does not support the required product code formats.");
-        const detector = new Detector({ formats });
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
-        if (stopped) { stream.getTracks().forEach(track => track.stop()); return; }
         const video = videoRef.current;
         if (!video) return;
-        video.srcObject = stream;
-        await video.play();
-        const scan = async () => {
-          if (stopped || !videoRef.current) return;
-          try {
-            const codes = await detector.detect(videoRef.current);
-            const value = codes.find((item: any) => typeof item.rawValue === "string" && item.rawValue.trim())?.rawValue;
-            if (value) { stopped = true; onDetectedRef.current(value.trim()); return; }
-          } catch { /* Continue scanning; transient frame errors are harmless. */ }
-          if (!stopped) timer = window.setTimeout(scan, 180);
-        };
-        scan();
+        controls = await reader.decodeFromVideoDevice(undefined, video, result => {
+          if (result && !stopped) {
+            const code = result.getText().trim();
+            if (!code) return;
+            stopped = true;
+            controls?.stop();
+            onDetectedRef.current(code);
+          }
+        });
+        if (stopped) controls.stop();
       } catch (error) {
         setScannerError(error instanceof Error ? error.message : "Could not start the camera. Check camera permission and try again.");
       }
-    })();
-    return () => { stopped = true; if (timer) window.clearTimeout(timer); stream?.getTracks().forEach(track => track.stop()); };
+    };
+
+    void startScanner();
+    return () => {
+      stopped = true;
+      controls?.stop();
+      reader.reset();
+    };
   }, [videoRef]);
+
   return <div className="camera-scanner"><div className="camera-scanner-head"><strong>Scan a product code</strong><button type="button" className="table-action" onClick={onClose}>Close</button></div>{scannerError ? <p className="form-hint">{scannerError}</p> : <><video ref={node => { videoRef.current = node; }} playsInline muted/><p className="form-hint">Center the product barcode or QR code in the camera view. Camera access requires a secure connection and permission.</p></>}</div>;
 }
 
