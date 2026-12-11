@@ -113,7 +113,7 @@ async function requireBranch(env, businessId, branchId) {
 // Owner PIN helpers. PINs are stored only as PBKDF2 hashes.
 async function hashOwnerPin(pin, saltBytes) {
   const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: saltBytes, iterations: 150000, hash: "SHA-256" }, material, 256);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: saltBytes, iterations: 100000, hash: "SHA-256" }, material, 256);
   return new Uint8Array(bits);
 }
 function toHex(bytes) { return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""); }
