@@ -189,7 +189,7 @@ async function handle(request, env, ctx, url, origin) {
     const pin = String(data.pin || "");
     await requireBusiness(env, ctx.ownerId, businessId);
     if (!/^\d{6,12}$/.test(pin)) throw new Error("Owner PIN must contain 6 to 12 digits.");
-    const current = await env.DB.prepare("SELECT pin_salt, pin_hash FROM business_owner_pins WHERE business_id = ?").bind(businessId).first();
+    const current = await env.DB.prepare("SELECT pin_salt, pin_hash, failed_attempts, locked_until FROM business_owner_pins WHERE business_id = ?").bind(businessId).first();
     if (current) {
       const oldPin = String(data.old_pin || "");
       if (!/^\d{6,12}$/.test(oldPin)) throw new Error("Enter your current owner PIN to change it.");
@@ -287,8 +287,6 @@ async function handle(request, env, ctx, url, origin) {
     if (!product) throw new Error("Product not found");
     const delta = Number(data.quantity_change);
     if (!Number.isFinite(delta) || delta === 0) throw new Error("Quantity change must be a non-zero number");
-    const product = await env.DB.prepare("SELECT id FROM products WHERE id = ? AND business_id = ?").bind(productId, businessId).first();
-    if (!product) throw new Error("Product not found.");
     const stock = await env.DB.prepare("SELECT quantity FROM branch_stock WHERE branch_id = ? AND product_id = ?")
       .bind(branchId, productId).first();
     const before = Number(stock?.quantity || 0);
@@ -630,20 +628,20 @@ async function handle(request, env, ctx, url, origin) {
       ? env.DB.prepare(sql).bind(businessId, branchId)
       : env.DB.prepare(sql).bind(businessId);
     const [products, productDetails, branches, salesAll, salesMonth, salesToday, expensesAll, expensesMonth, expensesToday, stock, recentSales, recentExpenses] = await Promise.all([
-      env.DB.prepare("SELECT COUNT(*) AS count FROM products WHERE business_id = ?").bind(businessId).first(),
-      env.DB.prepare("SELECT name, sku, price, cost FROM products WHERE business_id = ? ORDER BY name LIMIT 50").bind(businessId).all(),
+      env.DB.prepare("SELECT COUNT(*) AS count FROM products WHERE business_id = ? AND NOT EXISTS (SELECT 1 FROM archived_products ap WHERE ap.product_id = products.id)").bind(businessId).first(),
+      env.DB.prepare("SELECT name, sku, price, cost FROM products WHERE business_id = ? AND NOT EXISTS (SELECT 1 FROM archived_products ap WHERE ap.product_id = products.id) ORDER BY name LIMIT 50").bind(businessId).all(),
       env.DB.prepare("SELECT COUNT(*) AS count FROM branches WHERE business_id = ? AND is_active = 1").bind(businessId).first(),
       bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(total),0) AS total FROM sales WHERE business_id = ? AND status = 'completed'" + branchFilter).first(),
       bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(total),0) AS total FROM sales WHERE business_id = ? AND status = 'completed' AND date(created_at) >= date('now','start of month','localtime')" + branchFilter).first(),
       bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(total),0) AS total FROM sales WHERE business_id = ? AND status = 'completed' AND date(created_at) = date('now','localtime')" + branchFilter).first(),
-      bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(amount),0) AS total FROM expenses WHERE business_id = ?" + branchFilter).first(),
-      bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(amount),0) AS total FROM expenses WHERE business_id = ? AND date(expense_date) >= date('now','start of month','localtime')" + branchFilter).first(),
-      bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(amount),0) AS total FROM expenses WHERE business_id = ? AND date(expense_date) = date('now','localtime')" + branchFilter).first(),
+      bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(e.amount),0) AS total FROM expenses e WHERE business_id = ? AND NOT EXISTS (SELECT 1 FROM expense_voids ev WHERE ev.expense_id = e.id)" + branchFilter).first(),
+      bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(e.amount),0) AS total FROM expenses e WHERE business_id = ? AND date(expense_date) >= date('now','start of month','localtime') AND NOT EXISTS (SELECT 1 FROM expense_voids ev WHERE ev.expense_id = e.id)" + branchFilter).first(),
+      bindBusinessBranch("SELECT COUNT(*) AS count, COALESCE(SUM(e.amount),0) AS total FROM expenses e WHERE business_id = ? AND date(expense_date) = date('now','localtime') AND NOT EXISTS (SELECT 1 FROM expense_voids ev WHERE ev.expense_id = e.id)" + branchFilter).first(),
       branchId
         ? env.DB.prepare("SELECT COUNT(*) AS product_count, COALESCE(SUM(quantity),0) AS units, SUM(CASE WHEN quantity <= 5 THEN 1 ELSE 0 END) AS low_stock FROM branch_stock WHERE branch_id = ?").bind(branchId).first()
         : env.DB.prepare("SELECT COUNT(*) AS product_count, COALESCE(SUM(quantity),0) AS units, SUM(CASE WHEN quantity <= 5 THEN 1 ELSE 0 END) AS low_stock FROM branch_stock WHERE branch_id IN (SELECT id FROM branches WHERE business_id = ? AND is_active = 1)").bind(businessId).first(),
       bindBusinessBranch("SELECT receipt_number, total, payment_method, created_at FROM sales WHERE business_id = ? AND status = 'completed'" + branchFilter + " ORDER BY created_at DESC LIMIT 20").all(),
-      bindBusinessBranch("SELECT category, description, amount, expense_date FROM expenses WHERE business_id = ?" + branchFilter + " ORDER BY expense_date DESC LIMIT 20").all()
+      bindBusinessBranch("SELECT category, description, amount, expense_date FROM expenses e WHERE business_id = ? AND NOT EXISTS (SELECT 1 FROM expense_voids ev WHERE ev.expense_id = e.id)" + branchFilter + " ORDER BY expense_date DESC LIMIT 20").all()
     ]);
     const context = {
       scope: branchId ? "selected branch" : "all active branches",
