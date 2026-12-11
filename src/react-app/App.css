@@ -109,3 +109,5 @@
 @media (max-width: 640px) {
   .security-pin-row { align-items: flex-start; flex-direction: column; }
 }
+
+.table-action:disabled { opacity: .55; cursor: not-allowed; }
