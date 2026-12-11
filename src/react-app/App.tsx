@@ -313,10 +313,10 @@ function getAppHelpAnswer(question: string): string | null {
     return "To set or change your Owner authorization PIN, open Settings → Account & Security. Select Set owner PIN or Change PIN. The PIN is used to authorize protected actions such as voiding a sale.";
   }
   if (/business profile|business address|business contact|currency|tax setting/.test(q)) {
-    return "Business profile editing and regional settings are not available in this development build yet. The current workspace shows the business and branch selected at the top of the app. I won't claim those details can be changed from Settings until the controls are connected.";
+    return "Open Settings → Business Profile to edit the business name, address, phone, and email. Use Settings → Branch Management to edit each branch separately or add a new branch. Saving one branch does not change the others.";
   }
   if (/branch setting|manage branch|branch location|default branch/.test(q)) {
-    return "You can review your existing branches in the Branches section and switch the active branch using the selector at the top. Creating, editing, and archiving branch details from Settings are not available yet.";
+    return "Open Settings → Branch Management to choose a branch, update its name, address, phone, or email, or add another branch. You can switch the active branch using the selector at the top.";
   }
   if (/notification setting|alert preference|email notification/.test(q)) {
     return "Notification preferences are not configurable yet. The dashboard currently displays Business Intelligence alerts based on recorded sales and inventory.";
