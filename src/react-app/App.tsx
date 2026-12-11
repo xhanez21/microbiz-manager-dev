@@ -48,6 +48,12 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchId, setBranchId] = useState("");
   const [active, setActive] = useState<Module>("Dashboard");
+  const [jumpToAlerts, setJumpToAlerts] = useState(false);
+  useEffect(() => {
+    if (!jumpToAlerts || active !== "Dashboard") return;
+    document.getElementById("business-intelligence-alerts")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setJumpToAlerts(false);
+  }, [active, jumpToAlerts]);
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = window.localStorage.getItem("microbiz-theme");
     return saved === "dark" || saved === "gray" ? saved : "light";
@@ -244,7 +250,7 @@ function Workspace({ getToken, onApiStatus }: { getToken: () => Promise<string |
     <main className="main-area"><header className="topbar"><div className="mobile-brand"><div className="brand-mark">M</div><strong>MicroBiz</strong></div><div className="breadcrumb">Workspace <span>/</span> {active}</div><div className="topbar-right">
       <select aria-label="Select business" value={businessId} onChange={e => { setBusinessId(e.target.value); setBranchId(""); }}><option value="">Select business</option>{businesses.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
       <select aria-label="Select branch" value={branchId} onChange={e => setBranchId(e.target.value)}><option value="">All branches</option>{branches.filter(b => b.is_active !== 0).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
-      <button className="notification-button" aria-label={`${intelligence.length} business intelligence alerts`} title="View business intelligence alerts" onClick={() => setActive("Dashboard")}>🔔{intelligence.length > 0 && <span>{intelligence.length}</span>}</button>
+      <button className="notification-button" aria-label={`${intelligence.length} business intelligence alerts`} title="View business intelligence alerts" onClick={() => { setJumpToAlerts(true); setActive("Dashboard"); }}>🔔{intelligence.length > 0 && <span>{intelligence.length}</span>}</button>
     </div></header>
     <div className={`page-content page-${active.toLowerCase()}`}>
       <div className="live-notice"><span className="notice-dot" /> LIVE BUSINESS DATA</div>
@@ -674,7 +680,7 @@ function DashboardView({data,sales,insights,branchId,onNavigate}:{data:Dashboard
       <div className="weekly-coach"><span className="weekly-coach-icon">✦</span><div><strong>Weekly Sales Coach</strong><p>{coachComment}</p></div></div>
       <p className="weekly-best-day">Best sales day: <strong>{bestDay.total>0?bestDay.label+" · "+money(bestDay.total):"No completed sales yet"}</strong></p>
     </section>
-    <section className="panel intelligence-panel"><div className="panel-heading"><div><h2>Business Intelligence</h2><p>Demand changes and stock risks detected from your saved sales and inventory.</p></div><span className={insights.some(item=>item.severity==="urgent")?"intelligence-status urgent":"intelligence-status"}>{insights.length ? `${insights.length} alerts` : "Monitoring"}</span></div>
+    <section id="business-intelligence-alerts" className="panel intelligence-panel"><div className="panel-heading"><div><h2>Business Intelligence</h2><p>Demand changes and stock risks detected from your saved sales and inventory.</p></div><span className={insights.some(item=>item.severity==="urgent")?"intelligence-status urgent":"intelligence-status"}>{insights.length ? `${insights.length} alerts` : "Monitoring"}</span></div>
       <div className="intelligence-metrics"><div><strong>{fastSelling}</strong><span>Sales accelerating</span></div><div><strong>{stockRisks}</strong><span>Stock risks</span></div><div><strong>{insights.filter(item=>item.severity==="urgent").length}</strong><span>Urgent</span></div></div>
       <div className="intelligence-list">{insights.length ? insights.slice(0,8).map(item=><article className={`intelligence-item ${item.severity}`} key={item.product_id+"-"+item.branch_id+"-"+item.type}><div className="intelligence-item-top"><strong>{item.product_name}</strong><span className={`intelligence-badge ${item.severity}`}>{item.severity==="urgent"?"URGENT":"REVIEW"}</span></div><p>{item.title} · {item.branch_name}</p><small>{item.reason}</small><div className="intelligence-meta"><span>{item.current_stock} units on hand</span><span>{item.sold_last_7} sold in 7 days</span>{item.days_cover !== null && <span>{item.days_cover} days of stock</span>}</div></article>) : <div className="intelligence-empty"><strong>No demand or stock risks detected.</strong><span>As sales are recorded, MicroBiz will compare the last 7 days with the previous 7 days and monitor stock coverage.</span></div>}</div>
       <p className="intelligence-footnote">Signals use recorded sales from the last 14 days and current stock. Recommendations improve as more sales history and supplier lead-time data become available.</p>
